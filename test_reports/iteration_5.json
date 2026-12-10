@@ -1,0 +1,48 @@
+{
+  "summary": "Tested self-signup, the admin approval workflow, approval enforcement, user withdrawal requests with the admin review flow, the Game lobby API settings and /api/lobby, the login/signup redesign with the human check, the landing page and admin regression. Backend pytest: 14/14 passed (test_signup_approval_withdrawals.py). Frontend Playwright checked landing -> game card -> human check (miss and pass) -> login, login card centring at 1920x800 and 390x800, signup validation, duplicate error and success, the pending user UI, the approved self-signup user Withdraw flow, an admin-created user's normal Deposit UI, Admin User Management (counts, filter, badges, approve/suspend access/reactivate/reject, history sheet), Admin Withdrawal Requests (approve, reject with prompt, Send payout dialog opened but never confirmed), Settings Game lobby card (save fake URL; Test connection shows an error toast) and a rejected user's login error. No real payments or payouts were sent. Payouts/create was only used to check the 409 (request not approved) and 400 (amount mismatch) paths.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "core.client_ip (rate limits for /api/auth/register, /api/auth/login, /api/lobby)", "issue": "SECURITY: client_ip trusts the FIRST X-Forwarded-For entry, which the client controls. Confirmed: more than 13 registrations within 10 minutes all succeeded by sending a random X-Forwarded-For header, which bypasses the 5-per-10-min register limit and the 20/min login per-IP limit. Use the right-most entry set by the trusted proxy (or X-Real-IP from nginx in prod)."},
+      {"endpoint": "POST /api/auth/register", "issue": "The duplicate check is find_one followed by insert_one. A concurrent duplicate would hit the unique index and raise DuplicateKeyError, giving a 500 instead of a 409. Catch DuplicateKeyError and return 409."},
+      {"endpoint": "GET /api/lobby", "issue": "When the provider config is set but the upstream fails, nothing is cached (no negative cache). Every public visitor triggers an upstream fetch of up to 12s (timeout=12 on each call). Cache the error result for 30-60s."},
+      {"endpoint": "POST /api/admin/game-api/test", "issue": "Returns the raw exception text (e.g. '[Errno -2] Name or service not known'). This is admin-only, but a friendlier message would be better."},
+      {"endpoint": "POST /api/user/withdrawal-requests", "issue": "rate_limit (5/min) runs before validation, so validation errors use up the user's quota. The 'max 3 open' check is count-then-insert and is not atomic (low risk)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Withdraw page (/app/withdraw)", "issue": "A PENDING user (and an admin-created user) who opens /app/withdraw directly sees the full Withdraw form. The nav link is hidden, but the route is not guarded; submitting only fails with a 403 toast from the backend. Redirect to /app or show the 'Waiting for approval' / 'not available' card.", "selector": "[data-testid='withdraw-form']", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Branding", "issues": ["Login and Signup (AuthShell) say 'Sinzopy', but the user app header and admin sidebar say 'PayGate'. This is inconsistent."]},
+      {"screen": "Admin Withdrawal Requests", "issues": ["Reject uses the native window.prompt for the reason; use a shadcn Dialog."]},
+      {"screen": "Admin User Management", "issues": ["Reject and 'Suspend access' run with one click, with no confirmation and no reason field (the backend supports a reason). The row menu shows both 'Suspend access' (approval) and 'Suspend' (status) for self-signup users, which is confusing."]},
+      {"screen": "Settings > Game lobby API", "issues": ["Status text says 'connected to <url>' as soon as the settings are saved, even when Test connection fails. It should say 'configured'."]},
+      {"screen": "Withdraw form", "issues": ["No min/max amount hint is shown (the Deposit cards show limits)."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_signup_approval_withdrawals.py", "/app/test_reports/pytest/signup_results.xml"],
+  "action_items": [
+    "Fix client_ip to stop trusting the client-supplied first X-Forwarded-For entry (rate-limit bypass on register/login)",
+    "Guard /app/withdraw in the frontend for users who are not approved self-signup users",
+    "Catch DuplicateKeyError in register -> 409",
+    "Add a short negative cache for a failing /api/lobby upstream",
+    "Optional UX: confirmation and reason dialog for reject/suspend, shadcn dialog instead of window.prompt, consistent Sinzopy/PayGate branding, 'configured' instead of 'connected'"
+  ],
+  "critical_code_review_comments": [
+    "Approval logic is correct. approval_of() defaults a missing field to APPROVED, so admin-created users work as before (verified: no 'approval' field in the DB, approve/suspend return 400, the Deposit UI is unchanged, there is no Withdraw nav, GET withdrawal-requests returns 200 and POST returns 403).",
+    "Suspend and reject revoke sessions in _decide, and _load_session rechecks approval on every request (verified: the old bearer token returns 401/403 after suspend or reject).",
+    "Payout with withdrawal_request_id claims the request atomically (update_one with payout_id None) after inserting nothing, which is good. Note that the claim happens before insert_one(payout); if the insert fails, the request stays linked to a payout_id that does not exist.",
+    "The human check is client-side only (sessionStorage), so it is cosmetic and gives no protection against bots. That is acceptable if intended, but do not rely on it for anti-abuse.",
+    "Secrets are never echoed: GET/PUT /api/admin/game-api return only agency_uid_masked and aes_key_set, and /api/lobby does not leak the server_url or agency (verified)."
+  ],
+  "updated_files": ["/app/backend/tests/test_signup_approval_withdrawals.py"],
+  "success_rate": {"backend": "100% (14/14)", "frontend": "~95% (all flows work; one minor route-guard gap)"},
+  "test_credentials": "Admin admin/Skye@12345. TEST users created with password Passw0rdX1 and deleted from Mongo (users, sessions, withdrawal_requests) afterwards. The main agent's test_signup1 was left as is (pending).",
+  "seed_data_creation": "None left behind. All test_su*/test_ac*/test_ui* users, their sessions and withdrawal requests were deleted by id. The system_settings game_api doc did not exist before testing and was deleted afterwards (lobby is back to configured:false). Audit log entries from testing remain.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use a random X-Forwarded-For header in tests to avoid the register/login rate limits; this works only because of the client_ip bug, so update the tests once it is fixed. The withdrawal-create rate limit is 5/min per user, so use a separate user for validation tests. Never confirm 'Send payout' (wr-pay-confirm)."
+}

@@ -1,0 +1,29 @@
+{
+  "summary": "Verified payment-result polling + auto-redirect flow and gw_money 4-decimal fix. Backend unit + API tests (10/10) pass including test_ylpay_signing. Frontend e2e: PENDING shows 'Verifying…', waiting-note, and 'Open payment page' button with correct href + target=_blank; flipping Mongo status to SUCCESS makes page show 'Payment verified', status SUCCESS, redirect-note, and auto-redirects to /app within ~5-7s; FAILED path also auto-redirects to /app; cross-user status access returns 404.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_payment_result_flow.py",
+    "/app/backend/tests/test_ylpay_signing.py",
+    "/app/test_reports/pytest/results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "PaymentResult: if the first /status call errors (e.g. gateway timeout), txn stays null and the 'Open payment page' button never appears; polling stops because s === 'ERR'. Consider retrying on error or also calling GET /api/payments/{id} once to populate txn so pay_url is always available while pending.",
+    "UserHome.generate(): window.open('', '_blank') opens an about:blank tab synchronously before the POST; if the POST succeeds but pay_url is reachable only via https, some browsers/popup blockers may still leave about:blank visible briefly. Minor UX only."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_payment_result_flow.py (new)"
+  ],
+  "success_rate": {"backend": "100%", "frontend": "100% for in-scope assertions"},
+  "test_credentials": "admin: admin / Skye@12345 (from /app/memory/test_credentials.md). TEST_ users were created and deactivated.",
+  "seed_data_creation": "Created two TEST_UI_ users via /api/admin/users and inserted PENDING + FAILED payin_transactions directly into Mongo (gateway_1 / YLpay). All created payin records deleted; TEST users set to INACTIVE in teardown.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Preview env's active gateway currently accepts /api/payments/create for the test user, so the 'generate fails → toast + no leftover tab' negative path could not be reproduced. Positive path works: Generate opens a new tab for pay_url and navigates the main tab to /payment/result?txn=<id>. If you want to force failure, temporarily point GATEWAY_1 credentials to an invalid value in admin → gateways and retry (do NOT persist the change).",
+  "rca of the issue": "Original bug: window-level navigation to gateway caused loss of return path; fix added a dedicated /payment/result page that polls GET /api/payments/{id}/status every 3s and auto-redirects after final status. Verified end-to-end. Second bug (reconcile crash on 4-decimal amounts) was in core.gw_money quantising to 2 decimals; apply_gateway_result now routes merchant_fee through gw_money — verified via unit test with '35.0000' → Decimal('35.00')."
+}

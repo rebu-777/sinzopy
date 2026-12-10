@@ -1,0 +1,495 @@
+# AstroPay Merchant API — LLM Integration Reference
+
+> This file is a complete, self-contained reference to the AstroPay merchant API.
+> It is written for an LLM to read once and then generate a working integration
+> (client library, webhook handler, sample code) without needing anything else.
+> Full human-readable docs: https://www.showdoc.com.cn/2598854746059289
+
+## What this API does
+
+Server-to-server payment gateway API for merchants: create collection (deposit)
+orders, create payment (withdrawal) orders, query their status, check balance,
+and receive signed webhook notifications when an order settles. Everything
+here uses simple API-key credentials sent in the JSON body of each request.
+
+## Base URL
+
+```
+https://api.gpay.one
+```
+
+## Core concepts
+
+- **Credentials**: every merchant account has a fixed pair, `merchantKey` and
+  `secretKey`, issued at onboarding. Both are sent in the JSON body of every
+  request — there is no Authorization header and no per-request signature.
+  `secretKey` is also used to verify webhook signatures (see below).
+- **IP whitelist**: requests from an IP not on the account's whitelist are
+  rejected with `code: 403`. Strictly enforced on the withdrawal endpoint;
+  confirm enforcement scope with support before going live.
+- **One currency per account**: each merchant account is provisioned with a
+  single settlement currency (INR, PKR, BDT, or USDT). No currency parameter
+  is ever passed — every amount is implicitly in the account's currency.
+- **orderId is merchant-generated and must be unique** per order attempt. This
+  is your idempotency key on your side.
+- **Order status**: `1` = pending, `9` = failed, `10` = success. This applies
+  identically to deposit and withdrawal orders.
+- **Response envelope** (every endpoint, always):
+  ```json
+  { "code": 1000, "data": { }, "msg": "success" }
+  ```
+  `code: 1000` = success. Any other code = error, `data` is `null`, `msg` is a
+  human-readable message (sometimes Chinese for low-level internal errors —
+  branch on the numeric `code`, never on the text of `msg`).
+- **Webhooks are not auto-retried**: if your callback endpoint misses a
+  delivery (downtime, timeout), there is no automatic retry loop on the
+  platform side. Always implement a polling fallback (query the order status
+  endpoint) for any order still `status: 1` after a reasonable window —
+  do not rely on the webhook as the only source of truth.
+
+## Response/error codes
+
+| code | meaning |
+|---|---|
+| 1000 | success |
+| 400 | bad request — missing/invalid field, amount below minimum, insufficient balance |
+| 401 | invalid merchantKey/secretKey, or account disabled |
+| 403 | calling IP not whitelisted |
+| 404 | merchant or order not found |
+| 500 | internal/upstream gateway error — safe to retry after a delay |
+| 503 | method temporarily unavailable — e.g. INR `UPI` payouts disabled for maintenance. No order is created. Retry later, or send the payout as INR `BANK` instead |
+
+## Payment Method Codes
+
+Used as `channel` on deposit creation and `accountType` on payout creation:
+
+| currency | value(s) |
+|---|---|
+| INR | `BANK` (primary), `UPI` (secondary) |
+| PKR | `EASYPAISA`, `JAZZCASH` |
+| BDT | `BKASH`, `NAGAD` |
+| USDT | not applicable — omit `channel` on deposits and omit `accountType` entirely on payouts |
+
+**For INR payouts, use `BANK`.** It is the primary, fully supported method and
+the one to build your integration against. `UPI` is a secondary option whose
+availability is not guaranteed: it depends on UPI payout channels being enabled
+at the time, and while they are not, a `UPI` payout is refused with `503`
+("UPI payouts are temporarily disabled for maintenance"). `BANK` payouts are
+unaffected. If you support both, send `BANK` whenever you hold a bank account
+number and IFSC for the beneficiary, and fall back to `UPI` only when a VPA is
+all you have.
+
+### What to put in each payout field, per method
+
+The withdrawal endpoint always has `account`, `bank_code`, and `accountPhone`
+as request keys, but what belongs in them — and whether they're used at all —
+depends on the method:
+
+| currency | accountType | account | bank_code | accountPhone |
+|---|---|---|---|---|
+| INR (primary) | `BANK` | bank account number | IFSC code — required | phone number on file |
+| INR (secondary) | `UPI` | UPI ID (`name@bank`) | not used — send `""` | phone number on file |
+| PKR | `EASYPAISA` or `JAZZCASH` | the wallet's registered mobile number | not used — send `""` | same mobile number as `account` |
+| BDT | `BKASH` or `NAGAD` | the wallet's registered mobile number | not used — send `""` | same mobile number as `account` |
+| USDT | omit this field entirely | USDT wallet address (TRC20) | not used — send `""` | not used — send `""` |
+
+`personName` is always the beneficiary's name, for every method. See the
+Create Withdrawal Order endpoint below for full worked examples per method.
+
+---
+
+## Endpoint: Create Deposit Order
+
+`POST /v1/payins/create`
+
+Request:
+```json
+{
+  "merchantKey": "your_merchant_key",
+  "secretKey": "your_secret_key",
+  "orderId": "YOUR-UNIQUE-ORDER-ID",
+  "amount": "500.00",
+  "callbackUrl": "https://your-server.com/webhooks/astropay/deposit",
+  "name": "Customer Name",
+  "phone": "9876543210",
+  "email": "customer@example.com",
+  "channel": null
+}
+```
+Required: merchantKey, secretKey, orderId, amount, callbackUrl, name, phone, email.
+Optional: `channel` — see "Payment Method Codes" above; omit to
+let the platform pick automatically. Amount below the account's configured
+minimum is rejected with `400`.
+
+Success response:
+```json
+{
+  "code": 1000,
+  "data": { "pay_url": "https://<currency-domain>/<token>", "order_id": "YOUR-UNIQUE-ORDER-ID" },
+  "msg": "success"
+}
+```
+Redirect the customer's browser to `pay_url` — it is a fully hosted checkout
+page (QR + payment-app deep links, or a redirect) that the platform renders
+and manages. No payment UI needs to be built by the integrator.
+
+---
+
+## Endpoint: Query Deposit Status
+
+`POST /v1/payins/query`
+
+Request:
+```json
+{ "merchantKey": "your_merchant_key", "secretKey": "your_secret_key", "orderId": "YOUR-UNIQUE-ORDER-ID" }
+```
+
+Success response:
+```json
+{
+  "code": 1000,
+  "data": {
+    "orderId": "YOUR-UNIQUE-ORDER-ID",
+    "amount": "500.0000",
+    "commission": "35.0000",
+    "status": 10,
+    "createTime": "2026-09-06 14:02:11",
+    "updateTime": "2026-09-06 14:04:37",
+    "is_test": 0
+  },
+  "msg": "success"
+}
+```
+`amount` = requested amount before commission. `commission` = fee deducted.
+`is_test` = 1 for test-mode orders. Times are in the account's regional zone.
+
+---
+
+## Endpoint: Create Withdrawal Order
+
+`POST /v1/payouts/create`
+
+IP whitelist is strictly enforced here.
+
+Request (INR `BANK` — the primary method; build against this one):
+```json
+{
+  "merchantKey": "your_merchant_key",
+  "secretKey": "your_secret_key",
+  "orderId": "YOUR-UNIQUE-ORDER-ID",
+  "amount": "200.00",
+  "callbackUrl": "https://your-server.com/webhooks/astropay/withdraw",
+  "accountType": "BANK",
+  "account": "1234567890",
+  "bank_code": "HDFC0000123",
+  "accountPhone": "9876543210",
+  "personName": "Beneficiary Name"
+}
+```
+Required: merchantKey, secretKey, orderId, amount, callbackUrl, account,
+personName. For INR `BANK`, `account` is the beneficiary's bank account number
+and `bank_code` must be their IFSC code — both are required. `bank_code`/
+`accountPhone` are required keys for every method, but their meaning (and
+whether they're actually used) depends on the method — see "Payment Method
+Codes" above. This example's field values are INR-specific; do not reuse them
+as-is for other currencies.
+
+Example — INR `UPI` payout (secondary; use only when a VPA is all you have for
+the beneficiary). While UPI payout channels are unavailable this is refused
+with `503` and no order is created, so prefer `BANK`:
+```json
+{
+  "merchantKey": "your_merchant_key",
+  "secretKey": "your_secret_key",
+  "orderId": "YOUR-UNIQUE-ORDER-ID",
+  "amount": "200.00",
+  "callbackUrl": "https://your-server.com/webhooks/astropay/withdraw",
+  "accountType": "UPI",
+  "account": "beneficiary@axisbank",
+  "bank_code": "",
+  "accountPhone": "9876543210",
+  "personName": "Beneficiary Name"
+}
+```
+
+Example — PKR/JAZZCASH payout (same shape for EASYPAISA, BKASH, NAGAD — just
+swap accountType and use the wallet's own mobile number):
+```json
+{
+  "merchantKey": "your_merchant_key",
+  "secretKey": "your_secret_key",
+  "orderId": "YOUR-UNIQUE-ORDER-ID",
+  "amount": "5000.00",
+  "callbackUrl": "https://your-server.com/webhooks/astropay/withdraw",
+  "accountType": "JAZZCASH",
+  "account": "03001234567",
+  "bank_code": "",
+  "accountPhone": "03001234567",
+  "personName": "Beneficiary Name"
+}
+```
+
+Example — USDT payout (accountType key is absent entirely; bank_code,
+accountPhone, personName can also be omitted):
+```json
+{
+  "merchantKey": "your_merchant_key",
+  "secretKey": "your_secret_key",
+  "orderId": "YOUR-UNIQUE-ORDER-ID",
+  "amount": "200.00",
+  "callbackUrl": "https://your-server.com/webhooks/astropay/withdraw",
+  "account": "TXxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+}
+```
+
+`amount` is what the beneficiary receives; AstroPay's commission is added on
+top and the total is deducted from the merchant's balance. Request fails with
+`400` ("insufficient balance") if amount + commission exceeds available balance.
+
+Success response:
+```json
+{
+  "code": 1000,
+  "data": {
+    "orderId": "YOUR-UNIQUE-ORDER-ID",
+    "amount": "200.00",
+    "commission": 14,
+    "netAmount": 214,
+    "utr": "",
+    "status": 1
+  },
+  "msg": "success"
+}
+```
+`status` is always `1` at creation — settlement is asynchronous, delivered via
+webhook or discoverable via the query endpoint below. `utr` is filled in once
+the payout actually clears.
+
+---
+
+## Endpoint: Query Withdrawal Status
+
+`POST /v1/payouts/query`
+
+Request:
+```json
+{ "merchantKey": "your_merchant_key", "secretKey": "your_secret_key", "orderId": "YOUR-UNIQUE-ORDER-ID" }
+```
+
+Success response:
+```json
+{
+  "code": 1000,
+  "data": {
+    "orderId": "YOUR-UNIQUE-ORDER-ID",
+    "amount": "200.0000",
+    "status": 10,
+    "utr": "437558231943",
+    "createTime": "2026-09-06 09:18:15",
+    "updateTime": "2026-09-06 09:39:24"
+  },
+  "msg": "success"
+}
+```
+On `status: 9` (failed), funds are automatically returned to the merchant's
+available balance — no compensating action needed by the integrator.
+
+---
+
+## Endpoint: Balance & Dashboard Summary
+
+`POST /v1/account/balance`
+
+Request:
+```json
+{ "merchantKey": "your_merchant_key", "secretKey": "your_secret_key" }
+```
+
+Success response:
+```json
+{
+  "code": 1000,
+  "data": {
+    "MID": "MID001",
+    "Currency": 1,
+    "Balance": "997479.0000",
+    "FreezeBalance": "11060.0000",
+    "WhitelistIPs": "203.0.113.10|203.0.113.11",
+    "LastLogin": "2026-09-06 21:10:03",
+    "LastIP": "203.0.113.10",
+    "CreatedAt": "2026-06-01 10:00:00",
+    "UpdatedAt": "2026-09-06 21:10:03",
+    "TodayCollectionAmount": "1500.00",
+    "TodayCollectionCount": 3,
+    "YesterdayCollectionAmount": "2200.00",
+    "YesterdayCollectionCount": 5,
+    "TodayPaymentAmount": "600.00",
+    "TodayPaymentCount": 2,
+    "YesterdayPaymentAmount": "400.00",
+    "YesterdayPaymentCount": 1
+  },
+  "msg": "success"
+}
+```
+`Balance` = spendable/withdrawable now. `FreezeBalance` = held against pending
+withdrawal orders (not spendable until they settle or fail). Collection
+figures = successful deposits only; Payment figures = successful withdrawals
+only.
+
+---
+
+## Endpoint: UTR Query & Supplement (UPI/INR accounts only)
+
+Query mode — look up what the underlying UPI channel knows about a UTR:
+
+`POST /v1/utr/query`
+```json
+{ "merchantKey": "your_merchant_key", "secretKey": "your_secret_key", "utr": "437558231943" }
+```
+
+Supplement mode — manually attach a UTR to an order (for cases where
+automatic UTR capture missed it):
+
+`POST /v1/utr/supplement`
+```json
+{ "merchantKey": "your_merchant_key", "secretKey": "your_secret_key", "orderId": "YOUR-UNIQUE-ORDER-ID", "utr": "437558231943" }
+```
+
+Response shape of `data` is channel-specific; only meaningful for UPI/INR
+accounts.
+
+---
+
+## Webhooks (callback notifications)
+
+When an order you created reaches a final state (`9` or `10`), the platform
+sends `POST` to the `callbackUrl` you supplied at order creation. Your
+endpoint MUST respond with an HTTP 2xx status; anything else is logged as a
+failed delivery (no automatic retry — see "Webhooks are not auto-retried").
+
+Deposit callback body:
+```json
+{
+  "orderId": "YOUR-UNIQUE-ORDER-ID",
+  "amount": "500.0000",
+  "commission": "35.0000",
+  "status": "10",
+  "utr": "437558231943",
+  "sign": "3F2A9C1E7B8D4560A1C2E3F4A5B6C7D8"
+}
+```
+
+Withdrawal callback body (adds `remark`, a failure-reason string that's empty
+on success):
+```json
+{
+  "orderId": "YOUR-UNIQUE-ORDER-ID",
+  "amount": "200.0000",
+  "commission": "14.0000",
+  "status": "10",
+  "utr": "437558231943",
+  "remark": "",
+  "sign": "3F2A9C1E7B8D4560A1C2E3F4A5B6C7D8"
+}
+```
+
+### Signature verification (mandatory — do this before trusting any webhook)
+
+`sign` is computed over exactly the fields `orderId`, `amount`, `commission`,
+`status`, `utr` (never `remark`, never `sign` itself), using the merchant's own
+`secretKey`. Algorithm:
+
+1. Take `{orderId, amount, commission, status, utr}` as a flat map.
+2. Sort keys alphabetically.
+3. Build a string `key=value&` for each key, in sorted order, **skipping any
+   key whose value is null or an empty string** (do not emit `key=&` for it).
+4. Append `secret=<your secretKey>` (no separator before it beyond what step 3
+   already produced).
+5. `signature = strtoupper(md5(signString))`
+6. Compare (case-sensitive, exact match) to the `sign` field in the payload.
+   Reject the webhook (do not apply the status change) if they don't match.
+
+Worked example — payload
+`{orderId: "ORD-1001", amount: "500.0000", commission: "35.0000", status: "10", utr: "437558231943"}`
+with `secretKey = "Sk_test_9f8e7d6c"`:
+
+Sorted keys: `amount, commission, orderId, status, utr`
+
+String to hash:
+```
+amount=500.0000&commission=35.0000&orderId=ORD-1001&status=10&utr=437558231943&secret=Sk_test_9f8e7d6c
+```
+`sign = strtoupper(md5(that string))`
+
+### Reference implementations
+
+PHP:
+```php
+function generateSignature(array $params, string $secret): string {
+    ksort($params);
+    $signString = '';
+    foreach ($params as $key => $value) {
+        if ($value !== null && $value !== '') {
+            $signString .= "{$key}={$value}&";
+        }
+    }
+    $signString .= "secret={$secret}";
+    return strtoupper(md5($signString));
+}
+```
+
+Node.js:
+```javascript
+const crypto = require('crypto');
+
+function generateSignature(params, secret) {
+  const keys = Object.keys(params).sort();
+  let signString = '';
+  for (const key of keys) {
+    const value = params[key];
+    if (value !== null && value !== undefined && value !== '') {
+      signString += `${key}=${value}&`;
+    }
+  }
+  signString += `secret=${secret}`;
+  return crypto.createHash('md5').update(signString).digest('hex').toUpperCase();
+}
+```
+
+Python:
+```python
+import hashlib
+
+def generate_signature(params: dict, secret: str) -> str:
+    sign_string = ''
+    for key in sorted(params.keys()):
+        value = params[key]
+        if value is not None and value != '':
+            sign_string += f"{key}={value}&"
+    sign_string += f"secret={secret}"
+    return hashlib.md5(sign_string.encode()).hexdigest().upper()
+```
+
+### Recommended webhook handler logic
+
+1. Verify the signature first. Reject with 4xx and do not process if it fails.
+2. Look up the order by `orderId` in your own system.
+3. If you've already applied this exact `orderId` + `status` combination,
+   return 2xx immediately and stop — webhook delivery is at-least-once, not
+   exactly-once, so duplicate deliveries are expected and must be a no-op.
+4. Otherwise apply the status update (credit/mark-failed as appropriate),
+   then return 2xx.
+5. Independently of the webhook, poll the corresponding query endpoint for
+   any order that has stayed at `status: 1` longer than your expected
+   settlement window, since delivery isn't automatically retried.
+
+---
+
+## Minimal integration checklist for a new merchant integration
+
+1. Store `merchantKey`/`secretKey` server-side only, never expose to a client/browser.
+2. Implement `createDeposit(orderId, amount, customer)` → POST /v1/payins/create → redirect to `pay_url`.
+3. Implement `createWithdrawal(orderId, amount, beneficiary)` → POST /v1/payouts/create. For INR, send `accountType: "BANK"` with the beneficiary's account number and IFSC — that is the primary, always-available method. Treat `UPI` as an optional fallback only.
+4. Implement a webhook receiver at the URL you pass as `callbackUrl`, with signature verification per above, that is idempotent per `orderId`+`status`.
+5. Implement a periodic reconciliation job that calls `/v1/payins/query`/`/v1/payouts/query` for any locally-pending order older than N minutes, as a safety net against missed webhooks.
+6. Before going live, confirm with AstroPay support: your account's minimum deposit/withdrawal amounts and the IP(s) to whitelist.

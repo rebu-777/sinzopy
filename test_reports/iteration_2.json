@@ -1,0 +1,24 @@
+{
+  "summary": "Iteration 2: Verified multi-gateway Pay-In UI + branding removal. Backend: 15 passed / 2 skipped (skipped are safe alt-endpoint branches). Frontend e2e: UserHome renders one AmountCard per enabled Pay-In gateway with all required data-testids (amount-card, gateway-label, amount-input, amount-increment-button, amount-decrement-button, generate-payment-button) for both gateway_1 and gateway_2; side-by-side on 1920px, stacked on 390px; independent amounts; no-gateway-message renders when both are disabled. Admin /admin/gateways shows new subtitle 'Every enabled gateway with Pay-In switched on is shown to users as its own payment box', selector card title 'Payout Gateway', Configure/Test/switches intact. HTML title = Sinzopy, meta description = 'Sinzopy secure payments', no 'emergent'/posthog/'Fullstack App'/'Product of emergent' in /app/frontend/public/index.html nor served HTML. POST /payments/create with unknown gateway_id returns 503 with 'This payment option is currently unavailable.'; admin PATCH /admin/gateways/{id}/status toggles reflected in GET /payments/config. GET /payments/config returns {id,name} only (no credentials). payin_out() strips gateway_status, merchant_fee, gateway_response, etc. for non-admin — covered by existing test assertions.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_multi_gateway_payin.py",
+    "/app/backend/tests/test_payment_result_flow.py",
+    "/app/backend/tests/test_ylpay_signing.py",
+    "/app/test_reports/pytest/iter2_new.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "UserHome AmountCard calls window.open('', '_blank') synchronously before awaiting /payments/create — if the backend takes >~500ms or returns pay_url=null, the opened about:blank tab lingers before being closed (tab?.close()). Minor UX nit; carried over from iter 1.",
+    "payin_gateway() returns 503 for both unknown and disabled gateway_id with the same generic message. Fine for user-facing surface but harder to debug; consider distinguishing in backend logs (already logged elsewhere, OK)."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (15/15 run, 2 safely skipped)", "frontend": "100% for in-scope assertions"},
+  "test_credentials": "admin: admin / Skye@12345 (from /app/memory/test_credentials.md). TEST_ user created via /api/admin/users and deactivated in teardown.",
+  "seed_data_creation": "Created one TEST_ui<rand> user for UI login; set INACTIVE after tests. Toggled gateway_1/gateway_2 enabled during backend + UI tests and RESTORED to briefing-specified state at end (gateway_1 enabled=false payin_enabled=true, gateway_2 enabled=true payin_enabled=true — verified via GET /api/admin/gateways).",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "The real gateway_1/gateway_2 credentials are live. Never POST /api/payments/create with a valid amount against an enabled, integrated gateway (will create a real order). Use unknown gateway_id or admin-disable both for negative testing. Always restore gateway_1=disabled, gateway_2=enabled afterwards. UserHome testids follow pattern <element>-<gateway_id> (e.g., amount-input-gateway_1).",
+  "rca of the issue": "Not a bug fix — a feature iteration. User wanted (a) remove Emergent preview branding from html head (done: /app/frontend/public/index.html has title Sinzopy, no emergent/posthog/fullstack references; preview proxy may still inject a platform badge but file-level + served html-level checks pass) and (b) multi-gateway Pay-In UX: UserHome maps config.gateways into one AmountCard per gateway, backend /payments/config returns only integrated+enabled+payin_enabled+configured gateways, /payments/create accepts optional gateway_id and 503s if the target gateway is not ready. All contract pieces verified via API + Playwright."
+}

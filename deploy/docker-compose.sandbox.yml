@@ -1,0 +1,21 @@
+name: sandbox
+services:
+  mongo:
+    image: mongo:7
+    restart: always
+    volumes:
+      - sandbox_mongo:/data/db
+  backend:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: always
+    env_file: ../backend/.env
+    environment:
+      MONGO_URL: mongodb://mongo:27017
+    depends_on:
+      - mongo
+    ports:
+      - "127.0.0.1:8002:8001"
+volumes:
+  sandbox_mongo:

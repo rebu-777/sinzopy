@@ -1,0 +1,34 @@
+{
+  "summary": "Tested the Gaming and Demo-ID feature from end to end. Backend: 31 of 31 pytest tests passed. They cover admin Demo-ID create, list, duplicate (409), validation, status, password reset and non-admin 403; demo money actions blocked (payments/create, withdrawal-requests and admin payouts/create all return 403); games/launch returns 401 unauthenticated, 403 for user and admin, 503 for demo, 422 on bad input; games/callback answers code:1 to 5 garbage bodies with no 500; disabled demo gets 403 at login and its sessions are revoked; re-enable works; password reset revokes sessions and the old password stops working; signup is PENDING_APPROVAL; admin APIs still respond. Frontend: landing (banners, dots, studios, lobby empty state, all-games link to /games), /games, admin /admin/demo-ids UI (create, disable, enable, reset password), demo login lands on /play with badge, notice and logout. Demo visiting /app, /admin, /app/withdraw, / and /login is sent to /play with no loop. Unauthenticated /play goes to /login. Ordinary user lands on /app with the Pay-In page and /play sends them to /app. Admin Gateways, Users and Settings (Game lobby card) load. One bug found and fixed: the Sign up button was visible at mobile width 390.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/payments/config, GET /api/payments", "issue": "Use get_current_user, so a demo user gets 200 with the pay-in gateway list and limits (and an empty transaction list). No money moves, but it is better to return 403 for role demo."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Landing/Games header Sign up button", "issue": "FIXED: 'hidden sm:inline-flex' was overridden by .lp-btn {display:inline-flex} in landing.css (CSS order), so Sign up showed at 390px. Changed to '!hidden sm:!inline-flex'.", "selector": "[data-testid=landing-signup-button],[data-testid=games-signup-button]", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Landing and /play", "issues": ["'Pick a studio' heading shows with an empty block when there are no providers (preview). Hide the section when providers is empty.", "Stats show '—' for games and studios when the lobby is not configured.", "The 'Demo-ID created' toast covers the 'New Demo-ID' button for a moment."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_gaming_demo_ids.py", "/app/test_reports/pytest/gaming_results.xml"],
+  "action_items": [
+    "Optional: block role demo on /api/payments/config and /api/payments (use require_user)",
+    "Optional: hide the Studios section when providers is empty"
+  ],
+  "critical_code_review_comments": [
+    "gaming.py callback: when bet<=0 the reply still says credit 0. This is fine for a zero balance. Make sure the provider never treats code 0 with credit 0 as an error.",
+    "Login.jsx ignores location.state.from, so usePlay passing from:'/play' has no effect. homeFor already sends demo to /play, so it does no harm.",
+    "SESSION_HOURS has no 'demo' key, so demo sessions fall back to 8h. Probably fine."
+  ],
+  "updated_files": ["/app/frontend/src/pages/Landing.jsx", "/app/frontend/src/pages/Games.jsx", "/app/backend/tests/test_gaming_demo_ids.py"],
+  "success_rate": {"backend": "100%", "frontend": "95% (1 bug, fixed)"},
+  "seed_data_creation": "Created test_demo*, test_demoui*, test_u*, test_ui*, test_s* users. All 7 were deleted from Mongo by id, with their sessions. 0 demo users remain.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with: cd /app/backend/tests && python -m pytest test_gaming_demo_ids.py -c /dev/null --rootdir=. (conftest import). The test writes the ids it creates to /tmp/created_demo_ids.txt; delete those from Mongo users afterwards. Payout create route is /api/admin/payouts/create. The signup response has no id or status, so the test checks Mongo for approval=PENDING_APPROVAL. The game launch success path cannot be tested in preview because the lobby is not configured."
+}

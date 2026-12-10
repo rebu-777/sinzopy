@@ -1,0 +1,19 @@
+{
+  "summary": "Verified user_label rename: non-admin /api/payments/config and UserHome gateway pills show 'Ypay' (gateway_1), 'Apay' (gateway_2), 'SilkPay' (gateway_3). Admin Gateway Management page still displays the real names 'YLpay', 'AstroPay (GPay)', 'SilkPay'. Backend pytest 2/2 passed; frontend Playwright asserted both user and admin views.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/backend/tests/test_user_label.py"],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "payments.py payment_config() correctly falls back to g['name'] if user_label is missing — safe for gateway_3 (no user_label defined in seed).",
+    "GATEWAY_SEED is applied only on first insert; existing DB rows get user_label updated via the seed sync logic. Verified via live API response: gateway_1 returns 'Ypay', gateway_2 returns 'Apay'."
+  ],
+  "updated_files": ["/app/backend/tests/test_user_label.py"],
+  "success_rate": {"backend": "100% (2/2)", "frontend": "100%"},
+  "test_credentials": "Admin admin/Skye@12345. Per run: TEST_ui_<rand> user created via /api/admin/users (password rotated via /api/auth/change-password since user forced must_change_password). Restored gateway_1 enabled=false, deactivated the TEST user.",
+  "seed_data_creation": "One TEST_ui_<rand> user created and deactivated afterwards. gateway_1 temporarily enabled to verify its user_label, restored to disabled. gateway_2 & gateway_3 left enabled (as-found). No payin/payout created.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Admin DELETE /api/admin/users/{id} returns 405 (no delete endpoint); use PATCH /api/admin/users/{id} {status:'INACTIVE'} to disable test users. Newly created users have must_change_password=true and are redirected to /account until they change password via POST /api/auth/change-password.",
+  "rca of the issue": "N/A — feature-rename verification task; no bug found."
+}

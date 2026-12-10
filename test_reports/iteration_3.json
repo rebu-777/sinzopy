@@ -1,0 +1,35 @@
+{
+  "summary": "Iteration 3: full backend + frontend verification of (a) raw-JSON Method-Not-Allowed bug fix on webhook URLs, (b) same-tab navigation to gateway checkout, (c) /payment/result auto-resume via sessionStorage.pending_txn with clear-after-read semantics, (d) /payment/result fallback to user's most-recent pay-in when no txn param, (e) 5s auto-redirect to /app after final status, and (f) new SilkPay (gateway_3) integration (card, Configure labels Merchant ID/Secret, Test connection, config listing, signed webhook accept + forged webhook reject). Backend pytest: 15/15 passed (11 unit/flow + 4 SilkPay sandbox e2e). Frontend Playwright: 7 of 7 asserted sub-flows passed on a TEST_ user.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "UserHome Generate", "issue": "api.get('/payments', page_size=5) fires in onCreated() *after* window.location.href is set, so the XHR gets cancelled by the top-level navigation and appears in the browser console as a 500 (observed: 'Failed to load resource: 500'). Does NOT affect functionality (next load re-fetches), but produces a noisy console error on every successful Generate.", "affected_selectors": ["[data-testid=generate-payment-button-gateway_3]"]}
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_ylpay_signing.py",
+    "/app/backend/tests/test_payment_result_flow.py",
+    "/app/backend/tests/test_silkpay_flow.py",
+    "/app/test_reports/pytest/iter3.xml"
+  ],
+  "action_items": [
+    "(Optional) In UserHome.AmountCard.generate(), reorder onCreated?.() to run BEFORE window.location.href=data.pay_url so the /payments refresh completes (or just skip it in the pay_url branch — the redirect means we'll never see it anyway). This will silence the console 500 after each Generate.",
+    "(Optional) credentials_of() in gateways.py casts None-stripped values with .strip() after a plain `(decrypt(...) if present else env or '')` — fine today, but if base_url env var is absent and default_base_url is used, the Admin GET /admin/gateways still exposes base_url (SilkPay dev host) which is OK for sandbox but worth re-checking before prod."
+  ],
+  "critical_code_review_comments": [
+    "PaymentResult.jsx uses `useRef tries` with `tries.current < 300` giving a 15-minute hard polling cap — good. No race on pending_txn cleanup: sessionStorage.removeItem runs in the mount effect, so even a /payment/result page that loads via the most-recent-fallback also clears pending_txn and prevents the bounce loop. Verified in UI.",
+    "gateways.py SilkPayGateway.process_webhook correctly returns confirm_by_query=True — so even a forged status=1 callback with a valid outer sign cannot flip the txn to SUCCESS, because _handle_webhook re-queries via the signed /transaction/payin/query. Validated in test_silkpay_webhook_signed_callback_ok_but_query_wins.",
+    "The webhook GET redirect uses `/payment/result` (no txn query) and the frontend then falls back to the user's most recent pay-in — this is a safe design but assumes the user is logged in on the device that returned from the gateway; if the session cookie was lost (new browser, long gateway checkout), the user lands on /login. Acceptable.",
+    "payments.py _handle_webhook returns 503 'retry' when the signed query fails after a signed callback (gateway will retry) — correct. Also returns PlainTextResponse(ack) which is 'OK' for SilkPay and 'success' for the others, matching provider expectations."
+  ],
+  "updated_files": ["/app/backend/tests/test_silkpay_flow.py"],
+  "success_rate": {"backend": "100% (15/15)", "frontend": "100% (all 7 asserted flows)"},
+  "test_credentials": "Admin: admin / Skye@12345 (from /app/memory/test_credentials.md). TEST_ user created via /api/admin/users and set INACTIVE + its payin_transactions deleted in teardown. SilkPay sandbox mId=TEST / secret=SIb3DQEBAQ (public sandbox, already configured on gateway_3).",
+  "seed_data_creation": "Per run: created TEST_ui<rand> user + 1 SilkPay sandbox pay-in order (300.00 INR), deleted afterwards. Did not touch gateway_1 or gateway_2 (real credentials). Did not call payouts. Left gateway enabled flags as found (gateway_1 disabled, gateway_2 + gateway_3 enabled).",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "SilkPay dev sandbox returns live-looking pay URLs on dev.silkpay.help. Create pay-ins only against gateway_3 — never against gateway_1 or gateway_2 (real credentials). Webhook URL for SilkPay is /api/webhooks/gateway-3 (POST signed body returns 'OK' plain text; GET returns 302 to /payment/result).",
+  "rca of the issue": "Original bug — gateway's hosted checkout redirects the customer's browser via GET to our webhook URL after payment, which FastAPI answered with 405 {\"detail\":\"Method Not Allowed\"} as raw JSON on our domain. Fixed by adding GET /api/webhooks/{slot} webhook_browser_return() -> 302 /payment/result (verified for gateway-1/2/3 via curl); POST paths remain signed-webhook-only and reject unsigned bodies with 401. The 'do NOT open new tab' requirement is met by UserHome.generate() using `window.location.href = data.pay_url` (no window.open) — Playwright asserted context.pages count stayed at 1 and no popup event fired. The auto-resume after returning to /app is met by (i) sessionStorage.setItem('pending_txn', id) before redirect, (ii) a pageshow listener in UserHome that navigates to /payment/result?txn=<id> if pending_txn is present, and (iii) PaymentResult.jsx clearing pending_txn on mount so a later /app visit does not re-bounce — all three verified end-to-end."
+}

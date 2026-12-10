@@ -1,0 +1,200 @@
+{
+  "name": "NexusPay Centralized Pay-In & Payout Management",
+  "description": "Enterprise-grade Pay-In and Payout gateway orchestration platform for Indian UPI & IMPS/NEFT settlements; Admins and Merchant Users on desktop & tablet",
+  "build_now": "Deliver seamless core flow: dual-role login (Admin & User with MFA demo toggle), User Pay-In prompt with quick amount buttons & simulated hosted UPI checkout modal, and Admin Command Center with 10 KPI summary cards, transaction ledger with filters/drawers, payout dispatch with IFSC validator, and gateway routing switches.",
+  "tokens": {
+    "colors": {
+      "primary": "#0353a4",
+      "on-primary": "#ffffff",
+      "primary-container": "#e9f2fb",
+      "on-primary-container": "#02366d",
+      "background": "#f8fafc",
+      "surface": "#ffffff",
+      "surface-container": "#f1f5f9",
+      "on-surface": "#0f172a",
+      "on-surface-variant": "#475569",
+      "outline": "#94a3b8",
+      "outline-variant": "#e2e8f0",
+      "error": "#b91c1c",
+      "on-error": "#ffffff",
+      "error-container": "#fef2f2",
+      "on-error-container": "#991b1b",
+      "success-container": "#ecfdf5",
+      "on-success-container": "#065f46",
+      "warning-container": "#fffbeb",
+      "on-warning-container": "#92400e",
+      "info-container": "#eff6ff",
+      "on-info-container": "#1e40af",
+      "chart-1": "#0353a4",
+      "chart-2": "#0d9488",
+      "chart-3": "#d97706",
+      "chart-4": "#7c3aed"
+    },
+    "typography": {
+      "headline-lg": {
+        "fontFamily": "Plus Jakarta Sans",
+        "fontSize": "24px",
+        "fontWeight": 600,
+        "lineHeight": 1.25
+      },
+      "headline-md": {
+        "fontFamily": "Plus Jakarta Sans",
+        "fontSize": "18px",
+        "fontWeight": 600,
+        "lineHeight": 1.35
+      },
+      "body-md": {
+        "fontFamily": "Plus Jakarta Sans",
+        "fontSize": "14px",
+        "fontWeight": 400,
+        "lineHeight": 1.5
+      },
+      "label-lg": {
+        "fontFamily": "Plus Jakarta Sans",
+        "fontSize": "14px",
+        "fontWeight": 500,
+        "lineHeight": 1.4
+      },
+      "label-md": {
+        "fontFamily": "Plus Jakarta Sans",
+        "fontSize": "12px",
+        "fontWeight": 500,
+        "lineHeight": 1.4
+      },
+      "number-lg": {
+        "fontFamily": "Plus Jakarta Sans",
+        "fontSize": "28px",
+        "fontWeight": 600,
+        "lineHeight": 1.2,
+        "fontFeature": "tnum"
+      },
+      "body-lg": {
+        "fontFamily": "Plus Jakarta Sans",
+        "fontSize": "16px",
+        "fontWeight": 400,
+        "lineHeight": 1.6
+      },
+      "display-lg": {
+        "fontFamily": "Plus Jakarta Sans",
+        "fontSize": "36px",
+        "fontWeight": 700,
+        "lineHeight": 1.15
+      }
+    },
+    "rounded": {
+      "sm": "4px",
+      "md": "8px",
+      "lg": "12px",
+      "full": "9999px"
+    },
+    "spacing": {
+      "base": "4px",
+      "sm": "8px",
+      "md": "16px",
+      "lg": "24px",
+      "xl": "32px",
+      "control": "38px",
+      "row": "44px",
+      "content-max": "1360px"
+    },
+    "components": {
+      "button-primary": {
+        "backgroundColor": "{colors.primary}",
+        "textColor": "{colors.on-primary}",
+        "rounded": "{rounded.md}",
+        "height": "{spacing.control}"
+      },
+      "button-secondary": {
+        "backgroundColor": "{colors.surface}",
+        "textColor": "{colors.on-surface}",
+        "rounded": "{rounded.md}",
+        "height": "{spacing.control}"
+      },
+      "input": {
+        "backgroundColor": "{colors.surface}",
+        "textColor": "{colors.on-surface}",
+        "rounded": "{rounded.md}",
+        "height": "{spacing.control}"
+      },
+      "nav-item-active": {
+        "backgroundColor": "{colors.primary-container}",
+        "textColor": "{colors.on-primary-container}",
+        "rounded": "{rounded.md}"
+      },
+      "table-header": {
+        "backgroundColor": "{colors.surface-container}",
+        "textColor": "{colors.on-surface-variant}",
+        "height": "40px"
+      },
+      "table-row": {
+        "backgroundColor": "{colors.surface}",
+        "textColor": "{colors.on-surface}",
+        "height": "{spacing.row}"
+      },
+      "badge-status": {
+        "backgroundColor": "{colors.success-container}",
+        "textColor": "{colors.on-success-container}",
+        "rounded": "{rounded.full}"
+      }
+    }
+  },
+  "guidelines": {
+    "overview": [
+      "Category: Fintech and Banking Operations; sub-category: Centralized Multi-Gateway Pay-In and Payout Switch.",
+      "Users and usage: Operations Admins managing payment rail routing, merchant approvals and payout batches on desktop; Normal Users initiating instant UPI pay-ins and tracking real-time status on desktop or mobile.",
+      "What suits it: Financial clarity, high precision, dense data tables with monospace UTR/TXN identifiers, unmistakable status tags, strict Indian rupee formatting (₹ xx,xx,xxx.00), and verified bank settlement modals.",
+      "Concept: Precision Banking Switchboard. High-availability financial rail styling with clean navy core (#0353a4), slate surfaces, crisp numeric tabular figures, and simulated YLpay / Gateway-2 gateway handshake.",
+      "Brand moment: The sign-in authentication vault with 2FA / TOTP badge and the high-contrast UPI Pay-In card with quick amount chips and QR/UPI redirection sheet.",
+      "User choices: Dual roles (ADMIN and NORMAL USER), YLpay primary + Gateway 2 placeholder, ₹ INR default 0.00 with [-] [+] stepped buttons, 10 summary cards, date filters, Payout form with explicit confirmation, Gateway toggle & test ping.",
+      "This design is deliberate: its fonts, colours, flat surfaces, spacing and calm motion take precedence over generic visual defaults."
+    ],
+    "colors": [
+      "Deep Banking Navy (#0353a4) derived from Indian institutional clearing interfaces, paired with neutral Slate greys (slate-50 to slate-950).",
+      "The primary marks selected tabs, verified actions, GENERATE PAYMENT button, and active gateway radios; background uses neutral slate-50 (#f8fafc).",
+      "Statuses: SUCCESS -> success-container (#ecfdf5, text #065f46); PENDING/PROCESSING/INITIATED -> info-container (#eff6ff, text #1e40af); CREATED -> surface-container (#f1f5f9, text #475569); FAILED/EXPIRED/CANCELLED -> error-container (#fef2f2, text #991b1b); REFUNDED/REVERSED -> warning-container (#fffbeb, text #92400e). Each status shows a small solid dot alongside the uppercase token."
+    ],
+    "typography": [
+      "Plus Jakarta Sans from Google Fonts across the app (weights 400, 500, 600, 700): crisp geometric clarity engineered specifically for modern fintech applications.",
+      "All monetary figures formatted in Indian numbering format (e.g. ₹1,25,000.00) using fontFeature tnum. Monospace font applied strictly to Transaction IDs, Bank Accounts, and UPI Handles for zero-character ambiguity."
+    ],
+    "layout": [
+      "Admin layout: 240px fixed left sidebar with grouped sections (Overview, Operations, Routing & Gateways, Administration) and collapsible toggle; top header with Gateway Health indicator, Environment pill (Production/Sandbox), Date Range Picker, and User profile dropdown.",
+      "Normal User layout: Focused centered view with a quick balance/status header, the hero Pay-In Generator card (max-width 520px) with quick preset chips (₹100, ₹500, ₹1,000, ₹5,000, ₹10,000), manual step buttons, followed by recent transaction stream.",
+      "Breakpoints: desktop >= 1024px (full 10-stat grid in 5x2 or 4+4+2 layout); tablet 768-1023px (2-column stat cards, scrollable table with sticky columns); mobile < 768px (single column, drawer sheet for details, bottom sticky pay button for normal users)."
+    ],
+    "elevation_and_depth": [
+      "Flat modern aesthetic: 1px outline-variant (#e2e8f0) borders on all cards and tables; subtle elevation (shadow-sm, shadow-md) reserved strictly for modal dialogs and details drawers."
+    ],
+    "shapes": [
+      "8px border-radius on buttons, inputs, filter selects, and data cards; 12px on modals and drawers; full pill radius (9999px) for status badges and gateway health tags."
+    ],
+    "components": [
+      "Pay-In Quick Card: Stepper buttons [-] and [+] decrement/increment by ₹500.00; presets row (₹500, ₹1,000, ₹2,000, ₹5,000); minimum limit (₹100.00) and maximum limit (₹2,00,000.00) validator; primary 'Generate Payment' CTA.",
+      "Gateway Hosted UPI Simulator: Modal preview simulating hosted gateway checkout with auto-generated QR code, deep-link UPI apps (GPay, PhonePe, Paytm, BHIM), timer countdown (15:00 min), and simulated Webhook Success/Fail triggers for testing.",
+      "10 KPI Summary Cards: Total TXN, Successful TXN, Failed TXN, Pending TXN, Total Pay-In Volume, Successful Pay-In Volume, Total Payout Volume, Successful Payout Volume, Registered Users, Active Users with percentage delta indicators.",
+      "Payout Dispatch Form: Includes Beneficiary Name, Account Number, Confirm Account Number, IFSC with automatic Bank & Branch resolver preview, Mobile, Amount, Remarks, and Reference ID, backed by double-confirmation review modal.",
+      "Gateway Management Card: Dedicated status cards for Gateway 1 (YLpay) & Gateway 2 (Custom Slot) showing Active Radio switch, API Ping test button with latency indicator (e.g. 142ms OK), Pay-In & Payout toggle switches, and API credential configuration drawer.",
+      "Transaction Slide-over Drawer: Clicking any transaction reveals complete timeline (Initiated -> Gateway Handshake -> Bank Auth -> Webhook Settlement), raw webhook JSON payload, and manual re-query button."
+    ],
+    "dos_and_donts": [
+      "Do: always format currency with ₹ symbol and 2 decimals in Indian numbering style (e.g., ₹4,50,250.00); provide copy-to-clipboard on UTRs and order IDs; include search + status + gateway filters on all transaction tables; include CSV export trigger.",
+      "Don't: never allow payout submission without explicit confirmation dialog showing amount, IFSC, and beneficiary; do not use generic dollar signs; do not allow duplicate account number mismatch."
+    ]
+  },
+  "screens": [
+    "In build order; screen 1 is what the main user sees after signing in.",
+    "1. `/admin/dashboard` Admin Dashboard: Operations Admin; answers \"What is the real-time health, volume, and success rate of our payment rails today?\"; 10 summary KPI cards, date range filter bar (Today, Yesterday, Last 7D, 30D, This Month, Prev Month, Custom), daily volume bar charts, gateway distribution donut, recent 10 transactions table; main action 'Export Report'.",
+    "2. `/user/payin` User Pay-In Desk: Normal User; answers \"How do I deposit funds immediately via UPI?\"; Centered Pay-In card with ₹ amount input, +/- step buttons, quick amounts (₹500, ₹1000, ₹2000, ₹5000), 'Generate Payment' CTA, and user's own Pay-In history table below with status badges and details modal; main action 'Generate Payment'.",
+    "3. `/admin/payins` Pay-In Transactions: Admin & Finance; answers \"Where is transaction TXN-XXXX and did gateway webhook deliver?\"; Search bar, filter pills by Gateway (YLpay/Gateway 2), Status, Date, CSV/Excel export, data table with UTR/order ID, row click opens audit drawer; main action 'Filter Transactions'.",
+    "4. `/admin/payouts` Payout Management: Finance Officer; answers \"How do I disburse payouts and verify bank clearance?\"; Payout dispatch form (Beneficiary, Account, IFSC with auto-lookup, Amount, Ref), confirmation modal, and payout batch history table with UTR and reversal actions; main action 'Initiate Payout'.",
+    "5. `/admin/gateways` Gateway Switch & Health: Tech Operations; answers \"Which gateway is currently taking traffic and is the API connection healthy?\"; Gateway cards for YLpay and Gateway 2, Active primary gateway radio selector, Live ping latency test, Enable/Disable payin/payout capabilities, credentials update modal; main action 'Test Connectivity'.",
+    "6. `/admin/users` User & Security Management: Super Admin; answers \"Which merchants/users are active and how do I enforce credentials?\"; User table with total deposits, status toggle (Active/Suspended), Create User modal (Admin creates, no public signup), reset password, and Audit Log tab; main action 'Add New User'."
+  ],
+  "first_run": [
+    "Demo data: Preloaded with 45 realistic Indian merchant transactions across YLpay and Gateway 2, 8 Payout disbursements with Indian banks (HDFC, ICICI, SBI, Axis, Kotak), 6 registered merchant accounts (e.g., Vikram Retailers, Sharma Logistics, Aarav Enterprises), and mock gateway health status.",
+    "The sign-in page features role-switching tabs ('Login as Admin' and 'Login as Merchant User') with one-click test credentials filling, plus optional TOTP/MFA code verification prompt."
+  ],
+  "customer_pages": [
+    "Hosted UPI Checkout Modal / Simulator: Opened when user clicks 'Generate Payment'. Displays merchant name 'NexusPay Clearing Desk', amount in ₹, generated dynamic UPI QR code, VPA input, timer, and deep link quick-pay buttons (Google Pay, PhonePe, Paytm, BHIM UPI). Includes mock webhook test buttons ('Simulate Bank Success' & 'Simulate Timeout/Fail') for testing."
+  ]
+}
