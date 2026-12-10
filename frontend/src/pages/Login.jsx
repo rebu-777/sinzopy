@@ -1,9 +1,6 @@
 import { useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
-import { Lock, User } from "lucide-react";
-import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
+import { AlertTriangle, ArrowRight, KeyRound, Lock, User } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api, errMsg } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
@@ -39,49 +36,59 @@ export default function Login() {
   return (
     <AuthShell>
       <form onSubmit={submit} data-testid="login-form">
-        <h2 className="text-2xl font-semibold tracking-tight">Sign in</h2>
-        <p className="text-sm text-slate-500 mt-1 mb-7">Welcome back. Enter your details to continue.</p>
+        <div className="auth-badge">{mfa ? <KeyRound className="h-3 w-3" /> : <Lock className="h-3 w-3" />}{mfa ? "Step 2 of 2" : "Secure sign-in"}</div>
+        <h2 className="lp-display text-3xl leading-tight">{mfa ? "Verify it's you" : <>Welcome <span className="text-[var(--lime)]">back</span></>}</h2>
+        <p className="mt-2 text-sm leading-relaxed text-[var(--mute)]">
+          {mfa ? "Enter the 6-digit code from your authenticator app." : "Sign in to your Sinzopy account to keep playing."}
+        </p>
+
         {!mfa ? (
-          <div className="space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="username">Username or email</Label>
-              <div className="relative">
-                <User className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                <Input id="username" autoComplete="username" data-testid="login-username-input" className="pl-9 h-11 bg-white"
-                  value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} required />
+          <div className="mt-8 space-y-5">
+            <div>
+              <label className="auth-label" htmlFor="username">Username or email</label>
+              <div className="auth-field">
+                <User className="auth-icon" />
+                <input id="username" autoComplete="username" data-testid="login-username-input" className="auth-input"
+                  placeholder="you@example.com" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} required />
               </div>
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="password">Password</Label>
-              <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                <Input id="password" type="password" autoComplete="current-password" data-testid="login-password-input" className="pl-9 h-11 bg-white"
-                  value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required />
+            <div>
+              <label className="auth-label" htmlFor="password">Password</label>
+              <div className="auth-field">
+                <Lock className="auth-icon" />
+                <input id="password" type="password" autoComplete="current-password" data-testid="login-password-input" className="auth-input"
+                  placeholder="••••••••" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required />
               </div>
             </div>
           </div>
         ) : (
-          <div className="space-y-1.5">
-            <Label htmlFor="mfa">Authenticator code</Label>
-            <Input id="mfa" inputMode="numeric" autoFocus maxLength={6} data-testid="login-mfa-input" className="h-11 bg-white tracking-[0.4em] text-center text-lg font-mono"
-              value={form.mfa_code} onChange={(e) => setForm({ ...form, mfa_code: e.target.value.replace(/\D/g, "") })} required />
-            <p className="text-xs text-slate-500">Enter the 6-digit code from your authenticator app.</p>
+          <div className="mt-8">
+            <label className="auth-label" htmlFor="mfa">Authenticator code</label>
+            <div className="auth-field">
+              <input id="mfa" inputMode="numeric" autoFocus maxLength={6} data-testid="login-mfa-input" className="auth-input code"
+                placeholder="000000" value={form.mfa_code} onChange={(e) => setForm({ ...form, mfa_code: e.target.value.replace(/\D/g, "") })} required />
+            </div>
+            <p className="auth-note">The code refreshes every 30 seconds. Lost your device? Contact your administrator.</p>
           </div>
         )}
-        {error && <div className="mt-4 rounded-md bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-800" data-testid="login-error">{error}</div>}
-        <Button type="submit" disabled={busy} data-testid="login-submit-button" className="w-full h-11 mt-6 bg-[#0353a4] hover:bg-[#02366d] font-semibold">
-          {busy ? "Signing in…" : mfa ? "Verify & sign in" : "Sign in"}
-        </Button>
-        <div className="mt-4 flex justify-between text-sm">
-          {mfa ? <button type="button" className="text-slate-500 hover:text-slate-800" onClick={() => setMfa(false)}>Back</button> : <span />}
-          <button type="button" className="text-[#0353a4] hover:underline" onClick={() => setForgot(true)} data-testid="forgot-password-link">Forgot password?</button>
+
+        {error && <div className="auth-error" data-testid="login-error"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{error}</div>}
+
+        <button type="submit" disabled={busy} data-testid="login-submit-button" className="lp-btn mt-7 w-full justify-center">
+          {busy ? "Signing in…" : mfa ? "Verify & sign in" : "Sign in"}<ArrowRight className="h-4 w-4" />
+        </button>
+
+        <div className="mt-4 flex items-center justify-between text-sm">
+          {mfa ? <button type="button" className="auth-quiet" onClick={() => setMfa(false)}>← Back</button> : <span />}
+          <button type="button" className="auth-quiet" onClick={() => setForgot(true)} data-testid="forgot-password-link">Forgot password?</button>
         </div>
-        <p className="mt-6 pt-5 border-t border-slate-100 text-sm text-slate-600 text-center">
-          New here? <Link to="/signup" className="text-[#0353a4] font-semibold hover:underline" data-testid="login-signup-link">Create an account</Link>
+
+        <p className="auth-foot">
+          New here? <Link to="/signup" className="auth-link" data-testid="login-signup-link">Create an account</Link>
         </p>
       </form>
       <Dialog open={forgot} onOpenChange={setForgot}>
-        <DialogContent data-testid="forgot-password-dialog">
+        <DialogContent className="auth-dialog" data-testid="forgot-password-dialog">
           <DialogHeader>
             <DialogTitle>Reset your password</DialogTitle>
             <DialogDescription>
