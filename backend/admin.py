@@ -13,7 +13,7 @@ from pydantic import BaseModel, EmailStr, Field
 from auth import hash_password, public_user, require_admin
 from core import (MOBILE_RE, USERNAME_RE, audit, d128, db, encrypt, mask, money_str, new_id, now, serialize, to_money,
                   validate_password, decrypt)
-from gateways import GatewayError, GatewayNotAvailable, adapter_for, callback_ips_of, credentials_of, valid_base_url
+from gateways import GatewayError, GatewayNotAvailable, adapter_for, callback_ips_of, credentials_of, rw_public_key, valid_base_url
 from queries import parse_dt, sort_spec, txn_filter
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -246,12 +246,6 @@ async def configure_gateway(gw_id: str, body: GatewayConfigIn, request: Request,
     enc["base_url"] = encrypt(base)
     if key:
         enc["api_key"] = encrypt(key)
-    if body.callback_pub_key is not None:
-        cb = body.callback_pub_key.strip()
-        if cb:
-            enc["callback_pub_key"] = encrypt(cb)
-        else:
-            enc.pop("callback_pub_key", None)
     upd = {"credentials_enc": enc, "api_status": "UNKNOWN", "last_error": None, "updated_at": now()}
     if body.callback_ips is not None and gw.get("default_callback_ips"):
         ips = [i for i in re.split(r"[\s,]+", body.callback_ips.strip()) if i]
