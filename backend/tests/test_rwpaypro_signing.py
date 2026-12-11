@@ -1,0 +1,89 @@
+"""RWPayPro signing: DSA/SHA1 over plain concatenation, plus callback verification.
+
+The reference message form comes from the vendor docs (Java/PHP samples):
+    sign(payin/payout) = merchant_id + merchant_order_no + order_amount + noncestr + timestamp + action
+    sign(query/balance) = merchant_id [+ merchant_order_no]
+    sign(callback)      = merchant_order_no + order_no + order_amount + noncestr + timestamp
+
+Standalone: `python backend/tests/test_rwpaypro_signing.py` (no pytest/conftest needed).
+"""
+import base64
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric import dsa  # noqa: E402
+
+from gateways import RWPayProGateway, rw_message, rw_sign, rw_verify  # noqa: E402
+
+
+def keypair() -> str:
+    """Base64 PKCS8 private key, the format RWPayPro issues."""
+    key = dsa.generate_private_key(key_size=1024)
+    der = key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8,
+                            serialization.NoEncryption())
+    return base64.b64encode(der).decode()
+
+
+def gateway(key_b64: str) -> RWPayProGateway:
+    return RWPayProGateway({"merchant_no": "288889", "api_key": key_b64,
+                            "base_url": "https://api.example.test", "sign_salt": "", "proxy_url": ""})
+
+
+def test_message_matches_docs_example():
+    # docs: "288889a170964134871008Dsr5c1729585712879payout"
+    assert rw_message(288889, "a17096413487", "100", "8Dsr5c", "1729585712879", "payout") == \
+        "288889a170964134871008Dsr5c1729585712879payout"
+
+
+def test_sign_is_dsa_sha1_and_verifies():
+    key_b64 = keypair()
+    gw = gateway(key_b64)
+    message = rw_message(288889, "a17096413487", "100", "8Dsr5c", "1729585712879", "payin")
+    sig = rw_sign(gw._key(), message)
+    assert rw_verify(gw._key(), message, sig)
+    # raw DSA-SHA1 signature is DER-encoded, 40-48 bytes for a 1024-bit key
+    assert 40 <= len(base64.b64decode(sig)) <= 48
+
+
+def test_tampered_message_fails_verification():
+    gw = gateway(keypair())
+    sig = rw_sign(gw._key(), rw_message(288889, "ORD1", "100", "abc123", "1729585712879", "payin"))
+    other = rw_message(288889, "ORD1", "101", "abc123", "1729585712879", "payin")
+    assert not rw_verify(gw._key(), other, sig)
+
+
+def test_webhook_verification_accepts_valid_and_rejects_forged():
+    gw = gateway(keypair())
+    payload = {"merchant_order_no": "PI20241210120000ABCD1234", "order_no": "I202411201859204325008220160",
+               "order_amount": "500.00", "noncestr": "WlVqsP", "timestamp": "1732608338371", "status": "2"}
+    payload["sign"] = rw_sign(gw._key(), rw_message(payload["merchant_order_no"], payload["order_no"],
+                                                    payload["order_amount"], payload["noncestr"], payload["timestamp"]))
+    assert gw.verify_webhook("POST", "/api/webhooks/gateway-7", {}, payload) == (True, "ok")
+
+    forged = {**payload, "status": "2", "order_amount": "9999.00"}
+    assert gw.verify_webhook("POST", "/api/webhooks/gateway-7", {}, forged) == (False, "bad_signature")
+
+    assert gw.verify_webhook("POST", "/api/webhooks/gateway-7", {}, {"merchant_order_no": "X"}) == (False, "missing_signature")
+
+
+def test_status_mapping():
+    m = RWPayProGateway.map_status
+    assert [m("payin", s) for s in ("0", "1", "2", "3", "5")] == ["PENDING", "PENDING", "SUCCESS", "FAILED", "CANCELLED"]
+    assert [m("payout", s) for s in ("0", "1", "2", "3", "5")] == ["PROCESSING", "PROCESSING", "SUCCESS", "FAILED", "CANCELLED"]
+
+
+def test_webhook_nonce_is_stable_per_event():
+    gw = gateway(keypair())
+    payload = {"merchant_order_no": "PI1", "status": "2", "noncestr": "abc123"}
+    assert gw.webhook_nonce({}, payload) == gw.webhook_nonce({}, payload) == "PI1:2:abc123"
+
+
+if __name__ == "__main__":
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            fn()
+            print(f"ok  {name}")
+    print("all RWPayPro signing checks passed")

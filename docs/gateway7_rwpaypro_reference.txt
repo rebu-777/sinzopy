@@ -1,0 +1,66 @@
+RWPayPro — integration reference (India)
+Source: RWPayPro Open API Documentation (showdoc.rwpaypro.com), docs 03/04/pay-in+payout callback, doc07/09/11, doc16.
+
+Endpoints (all POST, JSON, HTTPS)
+  /open/nax/payin              create pay-in
+  /open/nax/payout             create payout
+  /open/nax/payin/findByNo     pay-in status query
+  /open/nax/payout/findByNo    payout status query
+  /open/nax/merchant/getBalance  balance
+
+Signing — DSA with SHA1 (1024-bit), base64 DER PKCS8 private key
+  payin / payout : sign(merchant_id + merchant_order_no + order_amount + noncestr + timestamp + action)
+  query / balance: sign(merchant_id [+ merchant_order_no])
+  callback       : sign(merchant_order_no + order_no + order_amount + noncestr + timestamp)
+  Example message from the docs: 288889 + a17096413487 + 100 + 8Dsr5c + 1729585712879 + payout
+  = "288889a170964134871008Dsr5c1729585712879payout"
+  The matching PUBLIC key must be registered with RWPayPro; callbacks are verified with it,
+  which is why only the private key is stored here (the public key is derived from it).
+
+Required request fields (pay-in)
+  merchant_id (long), merchant_order_no (unique string), order_amount (string),
+  email, name (English, 5-20 chars, no special characters), phone, deeplink_switch ("0"=on, "1"=off),
+  notify_url (optional), noncestr (6 chars), action="payin", timestamp (ms), sign
+
+Required request fields (payout)
+  same as above with action="payout", plus:
+  type = BANK | UPI
+  account + ifsc (required when type=BANK; ifsc pattern ^[A-Z]{4}0[A-Z0-9]{6}$)
+  vpa (required when type=UPI)
+
+Pay-in response
+  data.order_no        platform order number
+  data.pay_url         UPI deep link (upi://pay?...)
+  data.pay_url_H5      hosted H5 checkout page  <- used as the payment URL
+  data.order_amount    float
+
+Status codes (callback and payout query)
+  0 pending | 1 processing | 2 success | 3 failed | 4 exception/rejected | 5 cancelled
+  Pay-in query (doc07) documents 1/2/3/4; the pay-in callback (doc05) documents 0/1/2/3/5.
+  Mapping used here:
+    payin  : 0,1 -> PENDING ; 2 -> SUCCESS ; 3,4 -> FAILED ; 5 -> CANCELLED
+    payout : 0,1 -> PROCESSING ; 2 -> SUCCESS ; 3,4 -> FAILED ; 5 -> CANCELLED
+
+Callback
+  POST to notify_url, JSON body, must be answered with the plain string "success"
+  fields: order_no, merchant_order_no, order_amount, status, message, noncestr, timestamp, utr, sign
+  The signature does not cover `status`, so the outcome is always re-confirmed with a signed status
+  query before the transaction is updated (confirm_by_query).
+
+Error codes (msg)
+  AO-000101 signature verification failed
+  AO-000104 no balance
+  AO-000105 unfound order  -> treated as "not found yet" for order queries
+  AO-000106 Can't be greater than 200
+  AO-000107 query rate-limited
+  Response envelope: {code, busCode, msg, data, success}; success is code == 200, and on failure
+  `msg` holds the error code while `data` holds the explanation.
+
+Operational requirements
+  - Whitelist the server's public egress IP with RWPayPro.
+  - Register the DSA public key with RWPayPro.
+  - Callback source IPs: 3.7.70.140, 43.204.230.170, 3.108.6.58 (enforced by default_callback_ips).
+  - Webhook URL to register: https://<public host>/api/webhooks/gateway-7
+  - Amounts are quoted in the platform's currency unit. The docs describe it as "yuan" because the
+    reference merchant is Chinese; for an India account the unit follows the account currency (INR),
+    sent as a plain decimal string ("500.00" style trimming is applied).

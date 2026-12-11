@@ -777,12 +777,172 @@ class HelloPayGateway(PaymentGateway):
         return (HP_PAYIN_MAP if kind == "payin" else HP_PAYOUT_MAP).get(str(gateway_status or ""))
 
 
+# ---------------------------------------------------------------- RWPayPro (/open/nax, DSA-SHA1)
+
+RW_PAYIN_MAP = {"0": "PENDING", "1": "PENDING", "2": "SUCCESS", "3": "FAILED", "4": "FAILED", "5": "CANCELLED"}
+RW_PAYOUT_MAP = {"0": "PROCESSING", "1": "PROCESSING", "2": "SUCCESS", "3": "FAILED", "4": "FAILED", "5": "CANCELLED"}
+
+
+def rw_message(*parts) -> str:
+    """Signing content is plain concatenation, exactly as the reference examples do it."""
+    return "".join("" if p is None else str(p) for p in parts)
+
+
+def rw_nonce() -> str:
+    return secrets.token_hex(3)  # 6 characters, as required
+
+
+def rw_private_key(b64: str):
+    from cryptography.hazmat.primitives import serialization
+    try:
+        return serialization.load_der_private_key(base64.b64decode((b64 or "").strip()), None)
+    except Exception:
+        raise GatewayError("DSA private key is invalid (paste the base64 PKCS8 key issued by the platform)")
+
+
+def rw_sign(key, message: str) -> str:
+    from cryptography.hazmat.primitives import hashes
+    return base64.b64encode(key.sign(message.encode("utf-8"), hashes.SHA1())).decode()
+
+
+def rw_verify(key, message: str, signature: str) -> bool:
+    from cryptography.hazmat.primitives import hashes
+    try:
+        key.public_key().verify(base64.b64decode(signature), message.encode("utf-8"), hashes.SHA1())
+        return True
+    except Exception:
+        return False
+
+
+def _rw_amount(amount) -> str:
+    return f"{gw_dec(amount):.2f}".rstrip("0").rstrip(".") or "0"
+
+
+def _rw_name(value, fallback: str = "Customer") -> str:
+    text = re.sub(r"[^A-Za-z ]", "", str(value or "")).strip()[:20]
+    return text if len(text) >= 5 else fallback
+
+
+class RWPayProGateway(PaymentGateway):
+    provider = "rwpaypro"
+    payout_methods = ["BANK", "UPI"]
+    not_found_codes = ("AO-000105",)
+    webhook_ack = "success"
+
+    @property
+    def _mid(self):
+        mid = self.credentials["merchant_no"]
+        return int(mid) if mid.isdigit() else mid
+
+    def _key(self):
+        if not hasattr(self, "_dsa"):
+            self._dsa = rw_private_key(self.credentials["api_key"])
+        return self._dsa
+
+    async def _call(self, path: str, payload: dict) -> dict:
+        try:
+            async with httpx.AsyncClient(timeout=25.0, proxy=self.credentials.get("proxy_url") or None) as http:
+                resp = await http.post(self.credentials["base_url"].rstrip("/") + path, json=payload)
+        except (httpx.TimeoutException, httpx.NetworkError, httpx.ProxyError) as exc:
+            raise GatewayError(f"Gateway unreachable: {exc.__class__.__name__}", transient=True)
+        try:
+            out = resp.json()
+        except ValueError:
+            raise GatewayError(f"Gateway returned HTTP {resp.status_code} with a non-JSON body", code=resp.status_code, transient=True)
+        if not isinstance(out, dict):
+            raise GatewayError("Gateway returned an unexpected response", transient=True)
+        # the failure code lives in `msg` (e.g. AO-000105) and its explanation in `data`
+        if str(out.get("code")) != "200":
+            msg = str(out.get("msg") or "Gateway error")
+            raise GatewayError(msg, code=msg, data=out.get("data"), transient=resp.status_code >= 500)
+        return out.get("data") or {}
+
+    def _signed(self, order_id: str, amount: str, action: str, extra: dict) -> dict:
+        stamp, nonce = str(int(time.time() * 1000)), rw_nonce()
+        body = {"merchant_id": self._mid, "merchant_order_no": order_id, "order_amount": amount,
+                "noncestr": nonce, "timestamp": stamp, "action": action, **extra}
+        body["sign"] = rw_sign(self._key(), rw_message(self._mid, order_id, amount, nonce, stamp, action))
+        return body
+
+    async def get_balance(self) -> dict:
+        d = await self._call("/open/nax/merchant/getBalance",
+                             {"merchant_id": self._mid, "sign": rw_sign(self._key(), rw_message(self._mid))})
+        return {"balances": [{"currency": "INR", "balance": d.get("balance"), "availableBalance": d.get("balance"),
+                              "frozenBalance": d.get("pendingSettlementAmount")}]}
+
+    async def create_payin(self, order_id, amount, currency, notify_url, return_url, customer=None):
+        c = customer or {}
+        email, mobile = InPayGateway._contact(c, notify_url)
+        d = await self._call("/open/nax/payin", self._signed(order_id, _rw_amount(amount), "payin", {
+            "email": email, "name": _rw_name(c.get("name")), "phone": mobile,
+            "deeplink_switch": "1", "notify_url": notify_url}))
+        return {"gateway_order_no": d.get("order_no"), "gateway_status": "0", "status": "INITIATED",
+                "pay_url": d.get("pay_url_H5") or d.get("pay_url"), "raw": d}
+
+    def _result(self, kind: str, d: dict) -> dict:
+        status = str(d.get("status") if d.get("status") is not None else "")
+        return {"order_id": d.get("merchant_order_no"), "gateway_order_no": d.get("order_no"),
+                "gateway_status": status, "status": self.map_status(kind, status),
+                "amount": d.get("payment_amount") or d.get("order_amount"),
+                "utr": d.get("utr") or None, "raw": d}
+
+    async def _query(self, kind: str, order_id: str) -> dict:
+        d = await self._call(f"/open/nax/{kind}/findByNo",
+                             {"merchant_id": self._mid, "merchant_order_no": order_id,
+                              "sign": rw_sign(self._key(), rw_message(self._mid, order_id))})
+        return self._result(kind, d)
+
+    async def get_transaction_status(self, order_id):
+        return await self._query("payin", order_id)
+
+    async def create_payout(self, payout_id, amount, currency, beneficiary, notify_url):
+        email, mobile = InPayGateway._contact(beneficiary, notify_url)
+        upi = beneficiary.get("method") == "UPI"
+        d = await self._call("/open/nax/payout", self._signed(payout_id, _rw_amount(amount), "payout", {
+            "type": "UPI" if upi else "BANK",
+            "vpa": beneficiary["account_no"] if upi else "",
+            "account": "" if upi else beneficiary["account_no"],
+            "ifsc": "" if upi else beneficiary["ifsc"],
+            "name": _rw_name(beneficiary.get("name"), "Beneficiary"), "email": email, "phone": mobile,
+            "notify_url": notify_url}))
+        return {"gateway_order_no": d.get("order_no"), "gateway_status": str(d.get("status") or "1"),
+                "status": "INITIATED", "raw": d}
+
+    async def get_payout_status(self, payout_id):
+        return await self._query("payout", payout_id)
+
+    def verify_webhook(self, method, path, headers, payload):
+        sign, order = payload.get("sign"), payload.get("merchant_order_no")
+        if not isinstance(sign, str) or not sign or not isinstance(order, str):
+            return False, "missing_signature"
+        content = rw_message(order, payload.get("order_no") or "", payload.get("order_amount") or "",
+                             payload.get("noncestr") or "", payload.get("timestamp") or "")
+        try:
+            ok = rw_verify(self._key(), content, sign)
+        except GatewayError:
+            return False, "bad_private_key"
+        return (True, "ok") if ok else (False, "bad_signature")
+
+    def webhook_nonce(self, headers, payload):
+        return f"{payload.get('merchant_order_no')}:{payload.get('status')}:{payload.get('noncestr')}"
+
+    def process_webhook(self, payload):
+        return {"order_id": payload.get("merchant_order_no"), "gateway_order_no": payload.get("order_no"),
+                "gateway_status": str(payload.get("status")), "amount": payload.get("order_amount"),
+                "utr": payload.get("utr") or None, "failure_reason": payload.get("message") or None}
+
+    @staticmethod
+    def map_status(kind: str, gateway_status: str | None) -> str | None:
+        return (RW_PAYIN_MAP if kind == "payin" else RW_PAYOUT_MAP).get(str(gateway_status or ""))
+
+
 def gw_dec(value):
     from decimal import Decimal
     return Decimal(str(value or "0"))
 
 
-PROVIDERS = {"ylpay": YLPayGateway, "astropay": AstroPayGateway, "silkpay": SilkPayGateway, "inpay": InPayGateway, "tarax": TaraXGateway, "hellopay": HelloPayGateway}
+PROVIDERS = {"ylpay": YLPayGateway, "astropay": AstroPayGateway, "silkpay": SilkPayGateway, "inpay": InPayGateway,
+             "tarax": TaraXGateway, "hellopay": HelloPayGateway, "rwpaypro": RWPayProGateway}
 
 GATEWAY_SEED = [
     {"_id": "gateway_1", "slot": 1, "provider": "ylpay", "name": "YLpay", "user_label": "Ypay", "integrated": True,
@@ -817,6 +977,16 @@ GATEWAY_SEED.append(
      "webhook_path": "/api/webhooks/gateway-6", "payin_methods": ["UPI"], "payout_methods": ["BANK"],
      "needs_sign_salt": True, "amount_min": "100", "amount_max": "50000",
      "notes": "Pay-In via hosted checkout page. Payouts: BANK (account + IFSC) only. Needs merchant code, 16-character AES key and 32-character sign salt. Amounts must be between 100 and 50,000 INR. The server IP must be whitelisted by HelloPay. Callbacks are encrypted and must carry a valid signature."})
+
+GATEWAY_SEED.append(
+    {"_id": "gateway_7", "slot": 7, "provider": "rwpaypro", "name": "RWPayPro", "user_label": "Rpay", "integrated": True,
+     "docs_url": "https://showdoc.rwpaypro.com/",
+     "webhook_path": "/api/webhooks/gateway-7", "payin_methods": ["UPI"], "payout_methods": ["BANK", "UPI"],
+     "default_callback_ips": ["3.7.70.140", "43.204.230.170", "3.108.6.58"],
+     "notes": "Pay-In via hosted H5 checkout page (UPI). Payouts: BANK (account + IFSC) or UPI ID. "
+              "Needs a 1024-bit DSA private key (base64 PKCS8, issued by RWPayPro) for request signing and callback verification; "
+              "the matching public key must be registered with RWPayPro. Server IPs must be whitelisted and callbacks are accepted "
+              "only from the listed callback IPs. The API base URL is provided by the account manager."})
 
 
 def gateway_amount_error(gw: dict, amount) -> str | None:

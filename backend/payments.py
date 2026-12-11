@@ -248,3 +248,8 @@ async def webhook_gateway_5(request: Request):
 @router.post("/webhooks/gateway-6")
 async def webhook_gateway_6(request: Request):
     return await _handle_webhook("gateway_6", request)
+
+
+@router.post("/webhooks/gateway-7")
+async def webhook_gateway_7(request: Request):
+    return await _handle_webhook("gateway_7", request)
