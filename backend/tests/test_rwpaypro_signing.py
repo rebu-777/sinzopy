@@ -27,8 +27,8 @@ def keypair() -> str:
     return base64.b64encode(der).decode()
 
 
-def gateway(key_b64: str) -> RWPayProGateway:
-    return RWPayProGateway({"merchant_no": "288889", "api_key": key_b64,
+def gateway(key_b64: str, callback_pub_b64: str = "") -> RWPayProGateway:
+    return RWPayProGateway({"merchant_no": "288889", "api_key": key_b64, "callback_pub_key": callback_pub_b64,
                             "base_url": "https://api.example.test", "sign_salt": "", "proxy_url": ""})
 
 
@@ -43,7 +43,8 @@ def test_sign_is_dsa_sha1_and_verifies():
     gw = gateway(key_b64)
     message = rw_message(288889, "a17096413487", "100", "8Dsr5c", "1729585712879", "payin")
     sig = rw_sign(gw._key(), message)
-    assert rw_verify(gw._key(), message, sig)
+    # request signing uses OUR private key; its public half verifies
+    assert rw_verify(gw._key().public_key(), message, sig)
     # raw DSA-SHA1 signature is DER-encoded, 40-48 bytes for a 1024-bit key
     assert 40 <= len(base64.b64decode(sig)) <= 48
 
@@ -52,21 +53,31 @@ def test_tampered_message_fails_verification():
     gw = gateway(keypair())
     sig = rw_sign(gw._key(), rw_message(288889, "ORD1", "100", "abc123", "1729585712879", "payin"))
     other = rw_message(288889, "ORD1", "101", "abc123", "1729585712879", "payin")
-    assert not rw_verify(gw._key(), other, sig)
+    assert not rw_verify(gw._key().public_key(), other, sig)
 
 
 def test_webhook_verification_accepts_valid_and_rejects_forged():
-    gw = gateway(keypair())
+    # callbacks are signed by RWPayPro with THEIR key; we verify with the callback public key they issued
+    signing = keypair()
+    cb_pair = dsa.generate_private_key(key_size=1024)
+    cb_pub_b64 = base64.b64encode(cb_pair.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).decode()
+    gw = gateway(signing, cb_pub_b64)
     payload = {"merchant_order_no": "PI20241210120000ABCD1234", "order_no": "I202411201859204325008220160",
                "order_amount": "500.00", "noncestr": "WlVqsP", "timestamp": "1732608338371", "status": "2"}
-    payload["sign"] = rw_sign(gw._key(), rw_message(payload["merchant_order_no"], payload["order_no"],
-                                                    payload["order_amount"], payload["noncestr"], payload["timestamp"]))
+    content = rw_message(payload["merchant_order_no"], payload["order_no"],
+                         payload["order_amount"], payload["noncestr"], payload["timestamp"])
+    payload["sign"] = rw_sign(cb_pair, content)
     assert gw.verify_webhook("POST", "/api/webhooks/gateway-7", {}, payload) == (True, "ok")
 
     forged = {**payload, "status": "2", "order_amount": "9999.00"}
     assert gw.verify_webhook("POST", "/api/webhooks/gateway-7", {}, forged) == (False, "bad_signature")
 
     assert gw.verify_webhook("POST", "/api/webhooks/gateway-7", {}, {"merchant_order_no": "X"}) == (False, "missing_signature")
+
+    # a callback public key that is not a real key surfaces as a config error, not a signature mismatch
+    bad = gateway(signing, "not-a-key")
+    assert bad.verify_webhook("POST", "/api/webhooks/gateway-7", {}, payload) == (False, "bad_callback_public_key")
 
 
 def test_status_mapping():

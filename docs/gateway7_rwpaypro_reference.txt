@@ -14,8 +14,16 @@ Signing — DSA with SHA1 (1024-bit), base64 DER PKCS8 private key
   callback       : sign(merchant_order_no + order_no + order_amount + noncestr + timestamp)
   Example message from the docs: 288889 + a17096413487 + 100 + 8Dsr5c + 1729585712879 + payout
   = "288889a170964134871008Dsr5c1729585712879payout"
-  The matching PUBLIC key must be registered with RWPayPro; callbacks are verified with it,
-  which is why only the private key is stored here (the public key is derived from it).
+
+TWO UNRELATED KEYPAIRS (important):
+  1. Your signing keypair. You generate a 1024-bit DSA pair (docs p.4: web.chacuo.net/netdsakeypair,
+     1024 bits, empty password). The PRIVATE half signs your requests; register the PUBLIC half with
+     RWPayPro. Stored as api_key.
+  2. RWPayPro's callback keypair. They sign callbacks with their private key; the PUBLIC half they
+     issue verifies those callbacks. Stored as callback_pub_key. This is a different pair from (1):
+     in the docs' own Java/PHP samples the verification public key happens to be the counterpart of
+     the sample private key, but the key RWPayPro issues to a merchant is a separate pair, so both
+     must be stored.
 
 Required request fields (pay-in)
   merchant_id (long), merchant_order_no (unique string), order_amount (string),

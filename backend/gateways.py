@@ -797,7 +797,15 @@ def rw_private_key(b64: str):
     try:
         return serialization.load_der_private_key(base64.b64decode((b64 or "").strip()), None)
     except Exception:
-        raise GatewayError("DSA private key is invalid (paste the base64 PKCS8 key issued by the platform)")
+        raise GatewayError("DSA private key is invalid (paste the base64 PKCS8 key you generated for signing)")
+
+
+def rw_public_key(b64: str):
+    from cryptography.hazmat.primitives import serialization
+    try:
+        return serialization.load_der_public_key(base64.b64decode((b64 or "").strip()))
+    except Exception:
+        raise GatewayError("DSA public key is invalid (paste the base64 X.509 key RWPayPro issued for callback verification)")
 
 
 def rw_sign(key, message: str) -> str:
@@ -805,10 +813,10 @@ def rw_sign(key, message: str) -> str:
     return base64.b64encode(key.sign(message.encode("utf-8"), hashes.SHA1())).decode()
 
 
-def rw_verify(key, message: str, signature: str) -> bool:
+def rw_verify(pub_key, message: str, signature: str) -> bool:
     from cryptography.hazmat.primitives import hashes
     try:
-        key.public_key().verify(base64.b64decode(signature), message.encode("utf-8"), hashes.SHA1())
+        pub_key.verify(base64.b64decode(signature), message.encode("utf-8"), hashes.SHA1())
         return True
     except Exception:
         return False
@@ -838,6 +846,11 @@ class RWPayProGateway(PaymentGateway):
         if not hasattr(self, "_dsa"):
             self._dsa = rw_private_key(self.credentials["api_key"])
         return self._dsa
+
+    def _cb_key(self):
+        if not hasattr(self, "_cb_pub"):
+            self._cb_pub = rw_public_key(self.credentials["callback_pub_key"])
+        return self._cb_pub
 
     async def _call(self, path: str, payload: dict) -> dict:
         try:
@@ -918,9 +931,9 @@ class RWPayProGateway(PaymentGateway):
         content = rw_message(order, payload.get("order_no") or "", payload.get("order_amount") or "",
                              payload.get("noncestr") or "", payload.get("timestamp") or "")
         try:
-            ok = rw_verify(self._key(), content, sign)
+            ok = rw_verify(self._cb_key(), content, sign)
         except GatewayError:
-            return False, "bad_private_key"
+            return False, "bad_callback_public_key"
         return (True, "ok") if ok else (False, "bad_signature")
 
     def webhook_nonce(self, headers, payload):
@@ -1005,9 +1018,11 @@ def credentials_of(gw: dict) -> dict | None:
     prefix = f"GATEWAY_{gw.get('slot')}_"
     enc = gw.get("credentials_enc") or {}
     creds = {k: (decrypt(enc[k]) if enc.get(k) else (os.environ.get(prefix + k.upper()) or "")).strip()
-             for k in ("merchant_no", "api_key", "sign_salt", "base_url", "proxy_url")}
+             for k in ("merchant_no", "api_key", "sign_salt", "base_url", "proxy_url", "callback_pub_key")}
     creds["base_url"] = (creds["base_url"] or gw.get("default_base_url") or "").rstrip("/")
     if gw.get("needs_sign_salt") and not creds["sign_salt"]:
+        return None
+    if gw.get("provider") == "rwpaypro" and not creds["callback_pub_key"]:
         return None
     return creds if creds["merchant_no"] and creds["api_key"] and valid_base_url(creds["base_url"]) else None
 

@@ -167,6 +167,7 @@ class GatewayConfigIn(BaseModel):
     merchant_no: str = Field(min_length=1, max_length=200)
     api_key: str | None = Field(default=None, max_length=4000)  # RWPayPro DSA-1024 private key is ~600 base64 chars
     sign_salt: str | None = Field(default=None, max_length=500)
+    callback_pub_key: str | None = Field(default=None, max_length=4000)  # RWPayPro callback verification public key
     base_url: str | None = Field(default=None, max_length=300)
     callback_ips: str | None = Field(default=None, max_length=300)
 
@@ -231,10 +232,26 @@ async def configure_gateway(gw_id: str, body: GatewayConfigIn, request: Request,
             raise HTTPException(400, "The AES key must be exactly 16 characters")
         if salt:
             enc["sign_salt"] = encrypt(salt)
+    cb = (body.callback_pub_key or "").strip()
+    if gw.get("provider") == "rwpaypro":
+        if not cb and not enc.get("callback_pub_key"):
+            raise HTTPException(400, "The RWPayPro callback public key is required")
+        if cb:
+            try:
+                rw_public_key(cb)
+            except GatewayError:
+                raise HTTPException(400, "The RWPayPro callback public key is invalid")
+            enc["callback_pub_key"] = encrypt(cb)
     enc["merchant_no"] = encrypt(body.merchant_no.strip())
     enc["base_url"] = encrypt(base)
     if key:
         enc["api_key"] = encrypt(key)
+    if body.callback_pub_key is not None:
+        cb = body.callback_pub_key.strip()
+        if cb:
+            enc["callback_pub_key"] = encrypt(cb)
+        else:
+            enc.pop("callback_pub_key", None)
     upd = {"credentials_enc": enc, "api_status": "UNKNOWN", "last_error": None, "updated_at": now()}
     if body.callback_ips is not None and gw.get("default_callback_ips"):
         ips = [i for i in re.split(r"[\s,]+", body.callback_ips.strip()) if i]
