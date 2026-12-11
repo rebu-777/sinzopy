@@ -165,7 +165,7 @@ class GatewayStatusIn(BaseModel):
 
 class GatewayConfigIn(BaseModel):
     merchant_no: str = Field(min_length=1, max_length=200)
-    api_key: str | None = Field(default=None, max_length=500)
+    api_key: str | None = Field(default=None, max_length=4000)  # RWPayPro DSA-1024 private key is ~600 base64 chars
     sign_salt: str | None = Field(default=None, max_length=500)
     base_url: str | None = Field(default=None, max_length=300)
     callback_ips: str | None = Field(default=None, max_length=300)
