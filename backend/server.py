@@ -15,6 +15,7 @@ from admin import router as admin_router
 from members import router as members_router
 from lobby import router as lobby_router
 from gaming import router as gaming_router
+from bot import router as bot_router, admin_router as admin_bot_router
 from gateways import GATEWAY_SEED
 from transactions import reconcile_loop
 
@@ -66,6 +67,11 @@ INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("created_at", DESCENDING)], name="created_desc"),
         IndexModel([("action", ASCENDING)], name="action"),
     ],
+    "bot_logs": [
+        IndexModel([("created_at", DESCENDING)], name="created_desc"),
+        IndexModel([("chat_id", ASCENDING)], name="chat"),
+        IndexModel([("result", ASCENDING)], name="result"),
+    ],
 }
 
 
@@ -88,7 +94,9 @@ async def seed() -> None:
     await db.system_settings.update_one({"_id": "global"}, {"$setOnInsert": {
         "active_gateway_id": "gateway_1", "payin_min": d128(to_money("1")), "payin_max": d128(to_money("100000")),
         "payin_step": d128(to_money("100")), "payout_min": d128(to_money("100")), "payout_max": d128(to_money("200000")),
-        "payout_daily_limit": d128(to_money("1000000")), "public_base_url": None, "currency": "INR", "created_at": now()}}, upsert=True)
+        "payout_daily_limit": d128(to_money("1000000")), "public_base_url": None, "currency": "INR", "created_at": now(),
+        "bot_enabled": False, "bot_active_gateway_id": None, "bot_default_gateway_id": None,
+        "bot_allowed_user_ids": [], "bot_allowed_chat_ids": [], "bot_poll_seconds": 30, "bot_last_seen_at": None}}, upsert=True)
     username = os.environ["ADMIN_USERNAME"].strip().lower()
     if not await db.users.find_one({"username": username}):
         await db.users.insert_one({
@@ -113,7 +121,8 @@ async def security_headers(request: Request, call_next):
     return response
 
 
-for r in (auth_router, payments_router, payouts_router, admin_router, members_router, lobby_router, gaming_router):
+for r in (auth_router, payments_router, payouts_router, admin_router, members_router, lobby_router, gaming_router,
+          bot_router, admin_bot_router):
     app.include_router(r)
 
 
