@@ -107,6 +107,14 @@ def main():
     out = call(base, "/open/nax/payin", body)
     print("\n== response ==")
     print(json.dumps(out, indent=2, ensure_ascii=False))
+    if str(out.get("code")) != "200":
+        # on failure `data` is a plain string (the reason), not an object
+        data = out.get("data")
+        reason = data if isinstance(data, str) else (data or {}).get("data") if isinstance(data, dict) else str(data)
+        print(f"\nOrder NOT created. Gateway reason: {reason or out.get('msg')}")
+        print("Hints: signature/IP errors are ours; 'Policy configuration exception' usually means the "
+              "amount is outside the channel's band or the channel needs a notify_url.")
+        return
     data = out.get("data") or {}
     print("\n== identifiers ==")
     print("merchant_order_no :", data.get("merchant_order_no") or order_no)
@@ -114,11 +122,10 @@ def main():
     print("order_amount      :", data.get("order_amount"))
     print("pay_url (UPI)     :", data.get("pay_url"))
     print("pay_url_H5        :", data.get("pay_url_H5"))
-    if str(out.get("code")) == "200":
-        q = call(base, "/open/nax/payin/findByNo", {"merchant_id": mid_value, "merchant_order_no": order_no,
-                                                   "sign": sign(key, f"{mid}{order_no}")})
-        print("\n== status query ==")
-        print(json.dumps(q, indent=2, ensure_ascii=False))
+    q = call(base, "/open/nax/payin/findByNo", {"merchant_id": mid_value, "merchant_order_no": order_no,
+                                               "sign": sign(key, f"{mid}{order_no}")})
+    print("\n== status query ==")
+    print(json.dumps(q, indent=2, ensure_ascii=False))
 
 
 if __name__ == "__main__":
