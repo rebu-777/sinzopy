@@ -1,0 +1,101 @@
+"""Unit tests: amount parsing, gateway selection, error mapping, messages, client auth."""
+from decimal import Decimal
+
+import httpx
+import pytest
+
+from paygate import (PayGate, PayGateError, final_message, map_error, order_message, parse_amount,
+                     pick_gateway, watch_interval)
+
+CFG = {"enabled": True, "active_gateway_id": "g1", "default_gateway_id": "g2",
+       "gateways": [{"id": "g1", "name": "One"}, {"id": "g2", "name": "Two"}]}
+
+
+def test_parse_amount_ok():
+    assert parse_amount("₹1,234.50", "10", "5000") == Decimal("1234.50")
+    assert parse_amount("500", "10", "5000") == Decimal("500")
+
+
+def test_parse_amount_bad():
+    with pytest.raises(ValueError):
+        parse_amount("abc", "10", "5000")
+    with pytest.raises(ValueError):
+        parse_amount("5", "10", "5000")
+    with pytest.raises(ValueError):
+        parse_amount("6000", "10", "5000")
+
+
+def test_pick_gateway():
+    assert pick_gateway(CFG, "g2") == "g2"          # explicit pick wins
+    assert pick_gateway(CFG, None) == "g1"          # then active
+    assert pick_gateway({**CFG, "active_gateway_id": None}, None) == "g2"  # then default
+    none = {**CFG, "active_gateway_id": None, "default_gateway_id": None}
+    assert pick_gateway(none, "zzz") is None
+
+
+def test_map_error():
+    assert map_error(400, "Amount must be between ₹10 and ₹100") == "Not supported: Amount must be between ₹10 and ₹100"
+    assert map_error(503, "x") == "This payment option is currently unavailable."
+    assert map_error(403, "Your account is waiting for administrator approval.") == "Your account is waiting for administrator approval."
+    assert map_error(502, "We could not start this payment.") == "We could not start this payment."
+
+
+def test_no_payee_upi_message():
+    msg = order_message("PI1", "100.00", {"payee_upi": None}, "https://pay/1")
+    assert "payment link" in msg and "https://pay/1" in msg and "UPI:" not in msg
+    msg2 = order_message("PI2", "100.00", {"payee_upi": "x@upi"}, "https://pay/2")
+    assert "x@upi" in msg2 and "payment link" not in msg2
+
+
+def test_final_message():
+    txn = {"status": "SUCCESS", "payee_upi": "x@upi", "utr": "UTR123"}
+    msg = final_message("PI1", "250.00", txn)
+    assert "SUCCESS" in msg and "250.00" in msg and "x@upi" in msg and "UTR123" in msg
+    link_msg = final_message("PI2", "10.00", {"status": "FAILED"}, None, "https://pay/2")
+    assert "https://pay/2" in link_msg and "UTR" not in link_msg
+
+
+def test_watch_interval():
+    assert watch_interval(1) == 5
+    assert watch_interval(5) == 12
+    assert watch_interval(20) == 48
+
+
+@pytest.mark.asyncio
+async def test_login_bearer_and_error_mapping():
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if request.url.path == "/api/auth/login":
+            return httpx.Response(200, json={"user": {}, "csrf_token": "c", "token": "t"})
+        if request.url.path == "/api/payments/create":
+            return httpx.Response(400, json={"detail": "Amount must be between ₹10 and ₹100"})
+        return httpx.Response(404)
+
+    pg = PayGate("http://test", "k", "bot", "pw", transport=httpx.MockTransport(handler))
+    with pytest.raises(PayGateError) as ei:
+        await pg.create_payment("5", "g1", "idem-12345678")
+    assert ei.value.message == "Not supported: Amount must be between ₹10 and ₹100"
+    create = [c for c in calls if c.url.path == "/api/payments/create"][0]
+    assert create.headers["authorization"] == "Bearer t"
+    assert create.headers["idempotency-key"] == "idem-12345678"
+    await pg.close()
+
+
+@pytest.mark.asyncio
+async def test_login_production_csrf_header():
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if request.url.path == "/api/auth/login":
+            return httpx.Response(200, json={"user": {}, "csrf_token": "csrf-1", "token": None})
+        return httpx.Response(200, json={"ok": True})
+
+    pg = PayGate("https://test", "k", "bot", "pw", transport=httpx.MockTransport(handler))
+    await pg.create_payment("100", "g1", "idem-12345678")
+    post = [c for c in calls if c.method == "POST" and c.url.path == "/api/payments/create"][0]
+    assert post.headers["x-csrf-token"] == "csrf-1"
+    assert "authorization" not in post.headers
+    await pg.close()
