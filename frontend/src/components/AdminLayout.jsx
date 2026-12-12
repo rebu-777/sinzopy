@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
-import { ArrowDownLeft, ArrowUpRight, HandCoins, BarChart3, FileClock, Flame, Gamepad2, LayoutDashboard, ListTree, LogOut, Menu, Network, Settings, ShieldCheck, UserCog, Users, X } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Bot, HandCoins, BarChart3, FileClock, Flame, Gamepad2, LayoutDashboard, ListTree, LogOut, Menu, Network, Settings, ShieldCheck, UserCog, Users, X } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 
 const NAV = [
@@ -18,6 +18,7 @@ const NAV = [
     { to: "/admin/demo-ids", label: "Demo-ID Accounts", icon: Gamepad2 },
     { to: "/admin/featured-games", label: "Featured Games", icon: Flame },
     { to: "/admin/audit", label: "Audit Logs", icon: FileClock },
+    { to: "/admin/bot", label: "Telegram Bot", icon: Bot },
     { to: "/admin/settings", label: "System Settings", icon: Settings },
     { to: "/admin/account", label: "My Account & MFA", icon: UserCog },
   ] },
