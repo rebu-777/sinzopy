@@ -1,6 +1,7 @@
 """Telegram bot support: admin configuration, bot-facing config/log API."""
 import csv
 import hmac
+import html
 import io
 import os
 import re
@@ -21,13 +22,56 @@ router = APIRouter(prefix="/api/bot", tags=["bot"])
 admin_router = APIRouter(prefix="/api/admin/bot", tags=["admin-bot"])
 
 LOG_RESULTS = ("CREATED", "SUCCESS", "FAILED", "ERROR", "REJECTED")
+DEFAULT_ORDER_TEMPLATE = (
+    "<tg-emoji emoji-id=\"5409163361126476007\">🛡</tg-emoji> <b>ORDER CREATED</b>\n"
+    "\n"
+    "<tg-emoji emoji-id=\"5238132025323444613\">🏦</tg-emoji> Pay to UPI\n"
+    "<b><code>{upi}</code></b>\n"
+    "\n"
+    "Rs : <b>{amount}</b>\n"
+    "\n"
+    "<tg-emoji emoji-id=\"5116159438062879454\">🙏</tg-emoji> ORDER ID\n"
+    "<code>{order_id}</code>\n"
+    "\n"
+    "<tg-emoji emoji-id=\"5350695039318114023\">🔗</tg-emoji> <a href=\"{pay_url}\">Open payment page</a>\n"
+    "<tg-emoji emoji-id=\"5204242830687494041\">🧾</tg-emoji> Paid? Tap the button and send your UTR."
+)
+DEFAULT_STATUS_TEMPLATE = (
+    "<tg-emoji emoji-id=\"5231012545799666522\">🔍</tg-emoji> {status}\n"
+    "\n"
+    "<tg-emoji emoji-id=\"5386367538735104399\">⌛</tg-emoji> check /status\n"
+    "\n"
+    "{order_id}\n"
+    "\n"
+    "{pay_url}"
+)
+DEFAULT_FINAL_TEMPLATE = (
+    "<tg-emoji emoji-id=\"5409248629112199474\">☄️</tg-emoji> Order ID :\n"
+    "\n"
+    "{order_id} : <tg-emoji emoji-id=\"5206607081334906820\">✔️</tg-emoji> {status} <tg-emoji emoji-id=\"5271994436543324680\">💰</tg-emoji>\n"
+    "\n"
+    "Amount: Rs {amount}\n"
+    "\n"
+    "Paid to UPI: {upi}\n"
+    "{pay_url}\n"
+    "UTR: {utr}"
+)
+TEMPLATE_PLACEHOLDERS = ("amount", "upi", "order_id", "pay_url")
+STATUS_PLACEHOLDERS = TEMPLATE_PLACEHOLDERS + ("status", "utr")
+_TEMPLATE_TAGS = {"b", "strong", "i", "em", "u", "ins", "s", "strike", "del", "code", "pre", "a", "tg-emoji", "blockquote", "span"}
+_TEMPLATE_TAG_RE = re.compile(r"</?([a-zA-Z][a-zA-Z0-9-]*)")
+_TEMPLATE_PLACEHOLDER_RE = re.compile(r"\{(amount|upi|order_id|pay_url|status|utr)\}")
 BOT_DEFAULTS = {
     "bot_enabled": False,
     "bot_active_gateway_id": None,
     "bot_default_gateway_id": None,
     "bot_allowed_user_ids": [],
     "bot_allowed_chat_ids": [],
+    "bot_hidden_gateway_ids": [],
     "bot_poll_seconds": 30,
+    "bot_msg_order_template": DEFAULT_ORDER_TEMPLATE,
+    "bot_msg_status_template": DEFAULT_STATUS_TEMPLATE,
+    "bot_msg_final_template": DEFAULT_FINAL_TEMPLATE,
 }
 EXPORT_COLS = [("created_at", "Time"), ("chat_id", "Chat ID"), ("chat_title", "Group"), ("telegram_user_id", "Telegram User ID"),
                ("telegram_username", "User"), ("command", "Command"), ("amount", "Amount"), ("gateway_id", "Gateway"),
@@ -78,6 +122,74 @@ def _clean_ids(values: list[str] | None) -> list[str]:
     return [str(v).strip() for v in (values or []) if str(v).strip()]
 
 
+def validate_template(t: str, allowed=TEMPLATE_PLACEHOLDERS, required=("order_id", "amount")) -> str:
+    """Check an admin-edited message template: known placeholders, balanced allowed tags, real fields.
+
+    A bad template would make Telegram reject every order message, so it is
+    rejected here at save time instead of failing silently in the bot.
+    """
+    unknown = set(re.findall(r"\{([a-zA-Z_]+)\}", t)) - set(allowed)
+    if unknown:
+        raise HTTPException(400, "Unknown placeholder(s): " + ", ".join(sorted("{" + u + "}" for u in unknown))
+                            + ". Use " + ", ".join("{" + p + "}" for p in allowed) + ".")
+    missing = [p for p in required if "{" + p + "}" not in t]
+    if missing:
+        raise HTTPException(400, "The template must include " + " and ".join("{" + p + "}" for p in missing))
+    stack = []
+    for m in _TEMPLATE_TAG_RE.finditer(t):
+        whole, name = m.group(0), m.group(1).lower()
+        if name not in _TEMPLATE_TAGS:
+            raise HTTPException(400, f"Unsupported HTML tag <{name}>")
+        if whole.startswith("</"):
+            if not stack or stack.pop() != name:
+                raise HTTPException(400, f"Unbalanced </{name}> tag")
+        else:
+            stack.append(name)
+    if stack:
+        raise HTTPException(400, f"Unclosed <{stack[-1]}> tag")
+    if len(t) > 3800:  # Telegram caps a message at 4096; leave room for long values
+        raise HTTPException(400, "Template is too long (max 3800 characters)")
+    return t
+
+
+def render_template(template: str, values: dict, line_names=("upi", "pay_url")) -> str:
+    """Fill a template with escaped values.
+
+    A line using a placeholder from line_names that has no value is dropped,
+    together with a plain label line directly above it, instead of leaving an
+    empty label or a dead link.
+    """
+    vals = {k: html.escape(str(v)) if v else "" for k, v in values.items()}
+    vals = {k: (vals[k] or "https://t.me") if k == "pay_url" else vals[k] for k in vals}
+    missing = {k for k in line_names if not values.get(k)}
+    lines = template.split("\n")
+    out = []
+    for i, line in enumerate(lines):
+        names = set(_TEMPLATE_PLACEHOLDER_RE.findall(line))
+        if any(name in missing for name in names):
+            if i > 0 and out and out[-1] == lines[i - 1] and out[-1].strip() \
+                    and not _TEMPLATE_PLACEHOLDER_RE.search(out[-1]):
+                out.pop()
+            continue
+        out.append(_TEMPLATE_PLACEHOLDER_RE.sub(lambda m: vals[m.group(1)], line))
+    return "\n".join(out).strip()
+
+
+def render_order_template(template: str, amount: str, upi: str | None, order_id: str, pay_url: str | None) -> str:
+    """Fill the order template (same semantics as the bot's render_order_template)."""
+    text = render_template(template, {"amount": amount, "upi": upi, "order_id": order_id, "pay_url": pay_url})
+    return text if text else f"Order {html.escape(str(order_id))} created · Rs {html.escape(str(amount))}"
+
+
+def render_status_template(template: str, txn: dict, pay_url: str | None = None, status: str | None = None) -> str:
+    """Fill the status template: {order_id} {status} {amount} {upi} {utr} {pay_url}."""
+    values = {"order_id": txn.get("order_id") or "", "status": status or (txn.get("status") or "").upper(),
+              "amount": txn.get("amount") or "", "upi": txn.get("payee_upi"),
+              "utr": txn.get("utr"), "pay_url": pay_url or txn.get("pay_url")}
+    text = render_template(template, values, line_names=("upi", "utr", "pay_url"))
+    return text if text else f"Order {html.escape(str(values['order_id']))}: {html.escape(str(values['status']))}"
+
+
 def _log_filter(q: str | None, chat_id: str | None, result: str | None, date_from: str | None, date_to: str | None) -> dict:
     f: dict = {}
     if chat_id:
@@ -106,7 +218,11 @@ class BotConfigIn(BaseModel):
     bot_default_gateway_id: str | None = Field(default=None, max_length=40)
     bot_allowed_user_ids: list[str] | None = None
     bot_allowed_chat_ids: list[str] | None = None
+    bot_hidden_gateway_ids: list[str] | None = None
     bot_poll_seconds: int | None = Field(default=None, ge=5, le=3600)
+    bot_msg_order_template: str | None = Field(default=None, max_length=3800)
+    bot_msg_status_template: str | None = Field(default=None, max_length=3800)
+    bot_msg_final_template: str | None = Field(default=None, max_length=3800)
     bot_telegram_token: str | None = Field(default=None, max_length=200)
 
 
@@ -134,9 +250,20 @@ async def admin_bot_config_update(body: BotConfigIn, request: Request, admin: di
     for key in ("bot_active_gateway_id", "bot_default_gateway_id"):
         if key in upd:
             await _check_gateway(upd[key])
-    for key in ("bot_allowed_user_ids", "bot_allowed_chat_ids"):
+    for key in ("bot_allowed_user_ids", "bot_allowed_chat_ids", "bot_hidden_gateway_ids"):
         if key in upd:
             upd[key] = _clean_ids(upd[key])
+    if "bot_msg_order_template" in upd:
+        upd["bot_msg_order_template"] = validate_template((upd["bot_msg_order_template"] or "").strip()
+                                                          or DEFAULT_ORDER_TEMPLATE)
+    if "bot_msg_status_template" in upd:
+        upd["bot_msg_status_template"] = validate_template((upd["bot_msg_status_template"] or "").strip()
+                                                           or DEFAULT_STATUS_TEMPLATE,
+                                                           STATUS_PLACEHOLDERS, required=("order_id",))
+    if "bot_msg_final_template" in upd:
+        upd["bot_msg_final_template"] = validate_template((upd["bot_msg_final_template"] or "").strip()
+                                                          or DEFAULT_FINAL_TEMPLATE,
+                                                          STATUS_PLACEHOLDERS, required=("order_id", "status"))
     if upd:
         generic = {k: v for k, v in upd.items() if k != "bot_telegram_token_enc"}
         changes.update({k: {"from": cur.get(k, BOT_DEFAULTS[k]), "to": v} for k, v in generic.items()})
@@ -223,8 +350,12 @@ async def bot_config_feed(_: bool = Depends(require_bot_key)):
     return {"enabled": b["bot_enabled"], "active_gateway_id": b["bot_active_gateway_id"],
             "default_gateway_id": b["bot_default_gateway_id"], "allowed_user_ids": b["bot_allowed_user_ids"],
             "allowed_chat_ids": b["bot_allowed_chat_ids"], "poll_seconds": b["bot_poll_seconds"],
+            "order_template": b["bot_msg_order_template"],
+            "status_template": b["bot_msg_status_template"],
+            "final_template": b["bot_msg_final_template"],
             "payin_min": money_str(s.get("payin_min")), "payin_max": money_str(s.get("payin_max")),
-            "gateways": [{"id": g["_id"], "name": _gateway_name(g)} for g in await payin_gateways()]}
+            "gateways": [{"id": g["_id"], "name": _gateway_name(g)} for g in await payin_gateways()
+                         if g["_id"] not in (b["bot_hidden_gateway_ids"] or [])]}
 
 
 @router.post("/log")

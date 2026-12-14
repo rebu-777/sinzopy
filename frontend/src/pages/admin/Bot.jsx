@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import { PageHeader } from "@/components/AdminLayout";
 import { Card, DateRangeFilter, Mono, Pager } from "@/components/Common";
 import { EmptyRow, Td, Th, useGateways, usePaged } from "@/components/TxnFilters";
@@ -49,6 +50,28 @@ const ChipList = ({ label, hint, values, onChange, testId }) => {
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} className="h-[38px]" />
         <Button type="button" variant="outline" className="h-[38px]" onClick={add} data-testid={`${testId}-add`}>Add</Button>
       </div>
+    </div>
+  );
+};
+
+const TemplateEditor = ({ label, hint, value, onSave, onReset, saving, testId }) => {
+  const [draft, setDraft] = useState(value || "");
+  useEffect(() => { setDraft(value || ""); }, [value]);
+  const dirty = draft !== (value || "");
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <Label className="text-xs">{label}</Label>
+        <div className="flex gap-1">
+          <Button type="button" variant="ghost" className="h-7 px-2 text-xs" disabled={saving || !dirty}
+            onClick={() => onSave(draft)} data-testid={`${testId}-save`}>Save</Button>
+          <Button type="button" variant="ghost" className="h-7 px-2 text-xs text-slate-500" disabled={saving}
+            onClick={() => { setDraft(""); onReset(); }} data-testid={`${testId}-reset`}>Reset to default</Button>
+        </div>
+      </div>
+      <Textarea className="font-mono text-xs min-h-[120px]" value={draft} onChange={(e) => setDraft(e.target.value)}
+        data-testid={`${testId}-input`} spellCheck={false} />
+      <p className="text-xs text-slate-500">{hint}</p>
     </div>
   );
 };
@@ -163,6 +186,58 @@ export default function Bot() {
           <ChipList label="Allowed chat IDs (groups)" hint="Empty = all groups" testId="bot-chat-ids"
             values={cfg.bot_allowed_chat_ids} onChange={(v) => patch({ bot_allowed_chat_ids: v })} />
         </div>
+        <div className="space-y-2">
+          <div>
+            <Label className="text-xs">Gateways in the bot's menu</Label>
+            <p className="text-xs text-slate-500 mt-0.5">Hidden gateways stay connected for the dashboard, but don't appear as buttons when the bot asks "Gateway?".</p>
+          </div>
+          <div className="divide-y divide-slate-100 rounded-md border border-slate-200" data-testid="bot-gateway-list">
+            {ready.length === 0 && <p className="px-3 py-2 text-xs text-slate-400">No ready Pay-In gateways.</p>}
+            {ready.map((g) => {
+              const hidden = (cfg.bot_hidden_gateway_ids || []).includes(g.id);
+              return (
+                <div key={g.id} className="flex items-center justify-between gap-3 px-3 py-2" data-testid={`bot-gateway-row-${g.id}`}>
+                  <span className={`text-sm ${hidden ? "text-slate-400 line-through" : ""}`}>{g.name}</span>
+                  <Button type="button" size="sm" variant={hidden ? "outline" : "ghost"} disabled={saving}
+                    className={hidden ? "h-7 text-xs" : "h-7 text-xs text-red-600 hover:text-red-700"}
+                    onClick={() => patch({ bot_hidden_gateway_ids: hidden
+                      ? (cfg.bot_hidden_gateway_ids || []).filter((x) => x !== g.id)
+                      : [...(cfg.bot_hidden_gateway_ids || []), g.id] })}
+                    data-testid={`bot-gateway-toggle-${g.id}`}>
+                    {hidden ? "Show" : "Hide"}
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </Card>
+
+      <Card className="p-6 space-y-5 mt-6" data-testid="bot-templates-card">
+        <div>
+          <h2 className="font-semibold text-sm">Message templates</h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            HTML allowed: <Mono>&lt;b&gt; &lt;code&gt; &lt;a href&gt; &lt;tg-emoji emoji-id&gt;</Mono>. Placeholders:
+            order: <Mono>{"{order_id} {amount} {upi} {pay_url}"}</Mono> ·
+            status/final: <Mono>{"{order_id} {status} {amount} {upi} {utr} {pay_url}"}</Mono>.
+            A line with an empty value is dropped. The bot picks changes up within the poll interval.
+          </p>
+        </div>
+        <TemplateEditor label="Order created" testId="tpl-order" saving={saving}
+          hint="Sent after /create-order. Must include {order_id} and {amount}."
+          value={cfg.bot_msg_order_template}
+          onSave={(t) => patch({ bot_msg_order_template: t })}
+          onReset={() => patch({ bot_msg_order_template: "" })} />
+        <TemplateEditor label="Status reply (/status)" testId="tpl-status" saving={saving}
+          hint="Pending lookups. Must include {order_id}; {status} shows the order status."
+          value={cfg.bot_msg_status_template}
+          onSave={(t) => patch({ bot_msg_status_template: t })}
+          onReset={() => patch({ bot_msg_status_template: "" })} />
+        <TemplateEditor label="Final result (success / failed)" testId="tpl-final" saving={saving}
+          hint="Sent when the watched order reaches a final status. Must include {order_id} and {status}."
+          value={cfg.bot_msg_final_template}
+          onSave={(t) => patch({ bot_msg_final_template: t })}
+          onReset={() => patch({ bot_msg_final_template: "" })} />
       </Card>
 
       <Card className="p-6 space-y-4 mt-6" data-testid="bot-test-card">

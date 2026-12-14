@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from paygate import (PayGate, PayGateError, final_message, map_error, order_message, parse_amount,
-                     pay_text, pick_gateway, status_message, utr_link, watch_interval)
+                     pay_text, pick_gateway, render_order_template, status_message, utr_link, watch_interval)
 
 CFG = {"enabled": True, "active_gateway_id": "g1", "default_gateway_id": "g2",
        "gateways": [{"id": "g1", "name": "One"}, {"id": "g2", "name": "Two"}]}
@@ -42,22 +42,29 @@ def test_map_error():
 
 def test_no_payee_upi_message():
     msg = order_message("PI1", "100.00", {"payee_upi": None}, "https://pay/1")
-    assert "payment link" in msg and "https://pay/1" in msg and "UPI:" not in msg
+    assert "https://pay/1" in msg and "Pay to UPI" not in msg
+    assert "Direct UPI is not supported" in msg
     msg2 = order_message("PI2", "100.00", {"payee_upi": "x@upi"}, "https://pay/2")
-    assert "x@upi" in msg2 and "Payment link: https://pay/2" in msg2
+    assert "<code>x@upi</code>" in msg2 and 'href="https://pay/2"' in msg2
 
 
 def test_pay_text_always_includes_link():
     msg = pay_text("PI3", "50.00", {"payee_upi": "x@upi"}, "https://pay/3")
-    assert "Pay to UPI: x@upi" in msg and "Payment link: https://pay/3" in msg
+    assert "Pay to UPI" in msg and "<code>x@upi</code>" in msg and 'href="https://pay/3"' in msg
     no_link = pay_text("PI4", "50.00", {"payee_upi": "x@upi"}, None)
-    assert "Payment link" not in no_link
+    assert "href=" not in no_link
+
+
+def test_pay_text_escapes_html():
+    msg = pay_text("PI<script>", "10.00", {"payee_upi": "a&b@upi"}, "https://pay/1?x=1&y=2")
+    assert "<script>" not in msg and "PI&lt;script&gt;" in msg
+    assert "a&amp;b@upi" in msg and "x=1&amp;y=2" in msg
 
 
 def test_pay_text_shows_vpa_from_upi_intent():
     intent = "upi://pay?am=111.00&cu=INR&pa=6370897285%40mbkns&pn=Ishnar"
     msg = pay_text("PI1", "111.00", {"payee_upi": intent}, None)
-    assert "Pay to UPI: 6370897285@mbkns" in msg
+    assert "<code>6370897285@mbkns</code>" in msg
     assert "upi://" not in msg
 
 
@@ -65,6 +72,65 @@ def test_pay_text_falls_back_to_link():
     msg = pay_text("PI2", "10.00", {"payee_upi": None}, "https://pay.example/x")
     assert "https://pay.example/x" in msg
     assert "Direct UPI is not supported" in msg
+
+
+TEMPLATE = ("✅ <b>Order created</b> · <b>Rs {amount}</b>\n\n🏦 Pay to UPI\n<b><code>{upi}</code></b>\n\n"
+            "🆔 <code>{order_id}</code>\n\n🔗 <a href=\"{pay_url}\">Open payment page</a>")
+
+
+def test_render_order_template_fills_and_escapes():
+    msg = render_order_template(TEMPLATE, "100", "a&b@upi", "PI<1>", "https://p/1?x=1&y=2")
+    assert "<b>Rs 100</b>" in msg and "<code>a&amp;b@upi</code>" in msg
+    assert "<code>PI&lt;1&gt;</code>" in msg and 'href="https://p/1?x=1&amp;y=2"' in msg
+
+
+def test_render_order_template_drops_missing_lines():
+    msg = render_order_template(TEMPLATE, "100", None, "PI1", None)
+    assert "Pay to UPI" not in msg and "Open payment page" not in msg
+    assert "PI1" in msg and "Rs 100" in msg
+
+
+def test_order_message_uses_template_when_given():
+    msg = order_message("PI1", "100", {"payee_upi": "x@upi"}, "https://p/1", "ID {order_id} Rs {amount}")
+    assert msg == "ID PI1 Rs 100"
+    plain = order_message("PI1", "100", {"payee_upi": "x@upi"}, "https://p/1")
+    assert "<code>x@upi</code>" in plain
+
+
+STATUS_T = "🔍 {status}\n\n⌛ check /status\n\n{order_id}\n\n{pay_url}"
+
+
+def test_status_message_template_pending_and_success():
+    txn = {"order_id": "PI1", "status": "PENDING", "amount": "100", "pay_url": "https://p/1"}
+    msg = status_message(txn, template=STATUS_T)
+    assert "Pending · check /status" in msg and "PI1" in msg and "https://p/1" in msg
+    done = {**txn, "status": "SUCCESS", "utr": "U1", "pay_url": None}
+    msg2 = status_message(done, template=STATUS_T)
+    assert "SUCCESS" in msg2 and "https://p/1" not in msg2  # no link: its line is dropped
+
+
+def test_status_message_template_success_fields():
+    t = "☄️ Order ID :\n\n{order_id} : ✔️ {status} 💰\n\nAmount: Rs {amount}\n\nPaid to UPI: {upi}"
+    txn = {"order_id": "PI9", "status": "SUCCESS", "amount": "137", "payee_upi": "6392214387@ptyes"}
+    msg = status_message(txn, template=t)
+    assert "PI9 : ✔️ SUCCESS 💰" in msg and "Rs 137" in msg and "6392214387@ptyes" in msg
+    no_upi = status_message({**txn, "payee_upi": None}, template=t)
+    assert "Paid to UPI" not in no_upi
+
+
+def test_status_template_escapes_values():
+    msg = status_message({"order_id": "<b>x</b>", "status": "PENDING", "pay_url": "https://p/?a=1&b=2"},
+                         template="{order_id}\n\n{pay_url}")
+    assert "&lt;b&gt;x&lt;/b&gt;" in msg and "a=1&amp;b=2" in msg
+
+
+def test_final_message_template():
+    t = "☄️ Order ID :\n\n{order_id} : ✔️ {status} 💰\n\nAmount: Rs {amount}\n\nPaid to UPI: {upi}\nUTR: {utr}"
+    txn = {"status": "SUCCESS", "amount": "137", "payee_upi": "6392214387@ptyes", "utr": "U1"}
+    msg = final_message("PI9", "137", txn, template=t)
+    assert "PI9 : ✔️ SUCCESS 💰" in msg and "Rs 137" in msg and "6392214387@ptyes" in msg and "UTR: U1" in msg
+    failed = final_message("PI10", "10", {"status": "FAILED"}, None, "https://p/2", t)
+    assert "FAILED" in failed and "Paid to UPI" not in failed and "UTR" not in failed
 
 
 def test_final_message():

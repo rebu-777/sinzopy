@@ -1,5 +1,6 @@
 """PayGate API client and pure helpers used by the Telegram bot."""
 import asyncio
+import html
 import math
 import re
 import urllib.parse
@@ -71,27 +72,83 @@ def pay_text(order_id: str, amount: str, txn: dict, pay_url: str | None) -> str:
     for this order, where a stuck payment can be re-attempted or its UTR submitted.
     """
     upi = upi_vpa(txn.get("payee_upi"))
+    lines = [f"✅ <b>Order created</b> · <b>Rs {html.escape(amount)}</b>", ""]
     if upi:
-        msg = f"Order {order_id} created. Amount: Rs {amount}. Pay to UPI: {upi}"
+        lines.append(f"🏦 Pay to UPI\n<b><code>{html.escape(upi)}</code></b>")
     elif txn.get("payee_upi"):
-        msg = f"Order {order_id} created. Amount: Rs {amount}. Pay here: {txn['payee_upi']}"
+        lines.append(f"🏦 Pay here\n<code>{html.escape(str(txn['payee_upi']))}</code>")
     else:
-        msg = f"Direct UPI is not supported by this gateway. Use this payment link instead: {pay_url}"
-    if pay_url and str(pay_url) not in msg:
-        msg += f"\nPayment link: {pay_url}"
-    return msg
+        lines.append("🏦 Direct UPI is not supported by this gateway")
+    lines += ["", f"🆔 <code>{html.escape(order_id)}</code>"]
+    if pay_url:
+        lines += ["", f'🔗 <a href="{html.escape(str(pay_url), quote=True)}">Open payment page</a>']
+    lines += ["", "🧾 Paid? Tap the button and send your UTR."]
+    return "\n".join(lines)
 
 
-def order_message(order_id: str, amount: str, txn: dict, pay_url: str | None) -> str:
+ORDER_PLACEHOLDER_RE = re.compile(r"\{(amount|upi|order_id|pay_url|status|utr)\}")
+
+
+def render_template(template: str, values: dict, line_names=("upi", "pay_url")) -> str:
+    """Fill a template with escaped values.
+
+    A line using a placeholder from line_names that has no value is dropped,
+    together with a plain label line directly above it, instead of leaving an
+    empty label or a dead link.
+    """
+    vals = {k: html.escape(str(v)) if v else "" for k, v in values.items()}
+    vals = {k: (vals[k] or "https://t.me") if k == "pay_url" else vals[k] for k in vals}
+    missing = {k for k in line_names if not values.get(k)}
+    lines = template.split("\n")
+    keep = []
+    for i, line in enumerate(lines):
+        names = set(ORDER_PLACEHOLDER_RE.findall(line))
+        if any(name in missing for name in names):
+            if i > 0 and keep and keep[-1] == lines[i - 1] and keep[-1].strip() \
+                    and not ORDER_PLACEHOLDER_RE.search(keep[-1]):
+                keep.pop()
+            continue
+        keep.append(ORDER_PLACEHOLDER_RE.sub(lambda m: vals[m.group(1)], line))
+    return "\n".join(keep).strip()
+
+
+def render_order_template(template: str, amount: str, upi: str | None, order_id: str, pay_url: str | None) -> str:
+    """Fill an admin-edited template (GET /api/bot/config -> order_template) with escaped values."""
+    text = render_template(template, {"amount": amount, "upi": upi, "order_id": order_id, "pay_url": pay_url})
+    return text if text else f"Order {html.escape(str(order_id))} created · Rs {html.escape(str(amount))}"
+
+
+def render_status_template(template: str, txn: dict, pay_url: str | None = None, status: str | None = None) -> str:
+    """Fill an admin-edited status template: {order_id} {status} {amount} {upi} {utr} {pay_url}.
+
+    {status} is used as-is (the admin owns the wording, e.g. "Still pending");
+    every other value is escaped.
+    """
+    values = {"order_id": txn.get("order_id") or "", "status": status or (txn.get("status") or "").upper(),
+              "amount": txn.get("amount") or "", "upi": upi_vpa(txn.get("payee_upi")),
+              "utr": txn.get("utr"), "pay_url": pay_url or txn.get("pay_url")}
+    text = render_template(template, values, line_names=("upi", "utr", "pay_url"))
+    return text if text else f"Order {html.escape(str(values['order_id']))}: {html.escape(str(values['status']))}"
+
+
+def order_message(order_id: str, amount: str, txn: dict, pay_url: str | None, template: str | None = None) -> str:
+    """Order created, as Telegram HTML (send with parse_mode='HTML')."""
+    if template:
+        return render_order_template(template, amount, upi_vpa(txn.get("payee_upi")), order_id, pay_url)
     return pay_text(order_id, amount, txn, pay_url)
 
 
-def final_message(order_id: str, amount: str, txn: dict, payee: str | None = None, pay_url: str | None = None) -> str:
+def final_message(order_id: str, amount: str, txn: dict, payee: str | None = None, pay_url: str | None = None,
+                  template: str | None = None, headline: str | None = None) -> str:
     """Terminal status message: result, amount, the UPI paid to (or link), UTR.
 
     The payment link is also shown for non-SUCCESS results, so a failed or expired
     order still has a way forward (re-attempt / submit UTR on the gateway page).
     """
+    if template:
+        return render_status_template(template, {**txn, "order_id": order_id, "amount": amount,
+                                                 "payee_upi": txn.get("payee_upi") or payee},
+                                      pay_url, headline)
     status = (txn.get("status") or "").upper()
     lines = [f"Order {order_id}: {status}", f"Amount: Rs {amount}"]
     upi = upi_vpa(txn.get("payee_upi")) or upi_vpa(payee)
@@ -104,9 +161,13 @@ def final_message(order_id: str, amount: str, txn: dict, payee: str | None = Non
     return "\n".join(lines)
 
 
-def status_message(txn: dict, pay_url: str | None = None, terminal=("SUCCESS", "FAILED", "EXPIRED")) -> str:
+def status_message(txn: dict, pay_url: str | None = None, terminal=("SUCCESS", "FAILED", "EXPIRED"),
+                   template: str | None = None) -> str:
     """/status reply: order, amount, clean UPI (never the raw upi:// intent), UTR, open-order link."""
     status = (txn.get("status") or "").upper()
+    if template:
+        headline = "SUCCESS" if status in terminal else f"{status.title()} · check /status"
+        return render_status_template(template, txn, pay_url, headline if status not in terminal else status)
     lines = [f"Order {txn.get('order_id')}: {status}", f"Amount: Rs {txn.get('amount')}"]
     upi = upi_vpa(txn.get("payee_upi"))
     if upi:

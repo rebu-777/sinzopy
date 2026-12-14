@@ -7,7 +7,9 @@ import time
 import uuid
 
 from dotenv import load_dotenv
-from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import (BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions,
+                      Update)
+from telegram.error import BadRequest
 from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, ContextTypes,
                           MessageHandler, filters)
 
@@ -82,6 +84,16 @@ async def config_loop(app: Application):
 
 # ---------------------------------------------------------------- Commands
 
+async def send_html(app: Application, chat_id: int, text: str, fallback: str):
+    """Send an HTML message; if Telegram rejects it (bad admin template), send the plain fallback."""
+    try:
+        await app.bot.send_message(chat_id, text, parse_mode="HTML",
+                                   link_preview_options=LinkPreviewOptions(is_disabled=True))
+    except BadRequest as exc:
+        log.warning("message rejected (%s); sending the built-in one", exc)
+        await app.bot.send_message(chat_id, fallback)
+
+
 async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not allowed(update, context):
         return
@@ -128,7 +140,7 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     st = PENDING.get(update.effective_chat.id)
     if st and st["step"] == "status":
         PENDING.pop(update.effective_chat.id, None)
-        await status_lookup(update, (update.message.text or "").strip(), st.get("kind"))
+        await status_lookup(update, (update.message.text or "").strip(), st.get("kind"), cfg(context))
         return
     if not st or st["step"] != "amount":
         return
@@ -179,11 +191,20 @@ async def on_gateway(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if pay_url:
         UTR_LINKS[order_id] = pay_url
         markup = InlineKeyboardMarkup([[InlineKeyboardButton("UTR submission", callback_data=f"utr:{order_id}")]])
-    await q.edit_message_text(order_message(order_id, st["amount"], txn, pay_url), reply_markup=markup)
+    bot_cfg = cfg(context)
+    text = order_message(order_id, st["amount"], txn, pay_url, bot_cfg.get("order_template"))
+    try:
+        await q.edit_message_text(text, parse_mode="HTML", reply_markup=markup,
+                                  link_preview_options=LinkPreviewOptions(is_disabled=True))
+    except BadRequest as exc:  # e.g. an admin template with invalid HTML: never lose the order message
+        log.warning("order message rejected (%s); sending the built-in one", exc)
+        await q.edit_message_text(order_message(order_id, st["amount"], txn, pay_url),
+                                  parse_mode="HTML", reply_markup=markup,
+                                  link_preview_options=LinkPreviewOptions(is_disabled=True))
     await alog(update, "/create-order", "CREATED", order_id=order_id, txn_id=txn["id"],
                gateway_id=gw, amount=st["amount"])
     task = asyncio.create_task(watch(context.application, chat_id, order_id, txn["id"], st["amount"],
-                                    txn.get("payee_upi"), data.get("pay_url")))
+                                    txn.get("payee_upi"), data.get("pay_url"), bot_cfg))
     WATCHING.add(task)
     task.add_done_callback(WATCHING.discard)
 
@@ -224,8 +245,9 @@ async def on_utr(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def watch(app: Application, chat_id: int, order_id: str, txn_id: str, amount: str,
-                payee: str | None, pay_url: str | None):
+                payee: str | None, pay_url: str | None, bot_cfg: dict | None = None):
     deadline = time.monotonic() + 600
+    bot_cfg = bot_cfg or app.bot_data.get("cfg") or {}
     while time.monotonic() < deadline:
         await asyncio.sleep(watch_interval(len(WATCHING)))
         try:
@@ -240,20 +262,24 @@ async def watch(app: Application, chat_id: int, order_id: str, txn_id: str, amou
         txn = data["transaction"]
         status = (txn.get("status") or "").upper()
         if status in TERMINAL:
-            await app.bot.send_message(chat_id, final_message(order_id, amount, txn, payee, pay_url))
+            text = final_message(order_id, amount, txn, payee, pay_url,
+                                 bot_cfg.get("final_template") or bot_cfg.get("status_template"))
+            await send_html(app, chat_id, text, final_message(order_id, amount, txn, payee, pay_url))
             await PG.log(chat_id=str(chat_id), command="/create-order", order_id=order_id, txn_id=txn_id,
                          amount=amount, result="SUCCESS" if status == "SUCCESS" else "FAILED",
                          error=None if status == "SUCCESS" else status)
             return
-    await app.bot.send_message(chat_id, f"Still pending - check /status {order_id}"
-                               + (f"\nPayment link: {pay_url}" if pay_url else ""))
+    text = status_message({"order_id": order_id, "status": "PENDING", "amount": amount, "pay_url": pay_url},
+                          pay_url, TERMINAL, bot_cfg.get("status_template"))
+    await send_html(app, chat_id, text, f"Still pending - check /status {order_id}"
+                     + (f"\nPayment link: {pay_url}" if pay_url else ""))
 
 
 async def cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not allowed(update, context):
         return
     if context.args:  # direct form stays: /status <order_id|utr|txn_id>
-        await status_lookup(update, context.args[0].strip())
+        await status_lookup(update, context.args[0].strip(), None, cfg(context))
         return
     PENDING[update.effective_chat.id] = {"step": "status", "kind": None}
     rows = [[InlineKeyboardButton("Order ID", callback_data="st:order"),
@@ -262,14 +288,15 @@ async def cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("Search by what?", reply_markup=InlineKeyboardMarkup(rows))
 
 
-async def status_lookup(update, q: str, kind: str | None = None):
+async def status_lookup(update, q: str, kind: str | None = None, bot_cfg: dict | None = None):
+    bot_cfg = bot_cfg or {}
     if not q:
         return
     txn_id = ORDER_TXNS.get(q) if kind != "utr" else None
     if not txn_id and kind != "utr":
         try:  # maybe it already is a transaction id
             data = await PG.payment_status(q)
-            await reply_status(update, data["transaction"])
+            await reply_status(update, data["transaction"], bot_cfg=bot_cfg)
             return
         except PayGateError as exc:
             if exc.status != 404:
@@ -288,17 +315,25 @@ async def status_lookup(update, q: str, kind: str | None = None):
     except PayGateError as exc:
         await update.message.reply_text(exc.message)
         return
-    await reply_status(update, data["transaction"])
+    await reply_status(update, data["transaction"], bot_cfg=bot_cfg)
 
 
-async def reply_status(update: Update, txn: dict, pay_url: str | None = None):
+async def reply_status(update: Update, txn: dict, pay_url: str | None = None, bot_cfg: dict | None = None):
+    bot_cfg = bot_cfg or {}
     markup = None
     link = pay_url or txn.get("pay_url")
     order_id = txn.get("order_id") or ""
     if link and (txn.get("status") or "").upper() not in TERMINAL:
         UTR_LINKS[order_id] = link
         markup = InlineKeyboardMarkup([[InlineKeyboardButton("UTR submission", callback_data=f"utr:{order_id}")]])
-    await update.message.reply_text(status_message(txn, pay_url, TERMINAL), reply_markup=markup)
+    text = status_message(txn, pay_url, TERMINAL, bot_cfg.get("status_template"))
+    try:
+        await update.message.reply_text(text, parse_mode="HTML", reply_markup=markup,
+                                        link_preview_options=LinkPreviewOptions(is_disabled=True))
+    except BadRequest as exc:  # an admin template with invalid HTML: never lose the reply
+        log.warning("status message rejected (%s); sending the built-in one", exc)
+        await update.message.reply_text(status_message(txn, pay_url, TERMINAL), reply_markup=markup)
+    status = (txn.get("status") or "").upper()
     result = "SUCCESS" if status == "SUCCESS" else ("FAILED" if status in TERMINAL else "CREATED")
     await alog(update, "/status", result, order_id=txn.get("order_id"), txn_id=txn.get("id"))
 
