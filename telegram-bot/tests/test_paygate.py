@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from paygate import (PayGate, PayGateError, final_message, map_error, order_message, parse_amount,
-                     pay_text, pick_gateway, watch_interval)
+                     pay_text, pick_gateway, status_message, utr_link, watch_interval)
 
 CFG = {"enabled": True, "active_gateway_id": "g1", "default_gateway_id": "g2",
        "gateways": [{"id": "g1", "name": "One"}, {"id": "g2", "name": "Two"}]}
@@ -44,7 +44,14 @@ def test_no_payee_upi_message():
     msg = order_message("PI1", "100.00", {"payee_upi": None}, "https://pay/1")
     assert "payment link" in msg and "https://pay/1" in msg and "UPI:" not in msg
     msg2 = order_message("PI2", "100.00", {"payee_upi": "x@upi"}, "https://pay/2")
-    assert "x@upi" in msg2 and "payment link" not in msg2
+    assert "x@upi" in msg2 and "Payment link: https://pay/2" in msg2
+
+
+def test_pay_text_always_includes_link():
+    msg = pay_text("PI3", "50.00", {"payee_upi": "x@upi"}, "https://pay/3")
+    assert "Pay to UPI: x@upi" in msg and "Payment link: https://pay/3" in msg
+    no_link = pay_text("PI4", "50.00", {"payee_upi": "x@upi"}, None)
+    assert "Payment link" not in no_link
 
 
 def test_pay_text_shows_vpa_from_upi_intent():
@@ -66,6 +73,34 @@ def test_final_message():
     assert "SUCCESS" in msg and "250.00" in msg and "x@upi" in msg and "UTR123" in msg
     link_msg = final_message("PI2", "10.00", {"status": "FAILED"}, None, "https://pay/2")
     assert "https://pay/2" in link_msg and "UTR" not in link_msg
+    # A failed order keeps the link even when a UPI was shown.
+    failed = final_message("PI3", "10.00", {"status": "FAILED", "payee_upi": "x@upi"}, None, "https://pay/3")
+    assert "x@upi" in failed and "Payment link: https://pay/3" in failed
+    # A successful order does not need the link.
+    ok = final_message("PI4", "10.00", {"status": "SUCCESS", "payee_upi": "x@upi"}, None, "https://pay/4")
+    assert "https://pay/4" not in ok
+
+
+def test_status_message_clean_upi_and_link():
+    intent = "upi://pay?am=166.00&cu=INR&pa=8081403871%40ptyes&pn=RiWorld&tn=PI1"
+    txn = {"order_id": "PI1", "status": "PENDING", "amount": "166.00",
+           "payee_upi": intent, "pay_url": "https://pay/1"}
+    msg = status_message(txn)
+    assert "UPI: 8081403871@ptyes" in msg
+    assert "upi://" not in msg and "nonce=" not in msg
+    assert "Payment link: https://pay/1" in msg
+    # Terminal order: no link.
+    done = {**txn, "status": "SUCCESS", "utr": "UTR9"}
+    msg2 = status_message(done)
+    assert "UTR: UTR9" in msg2 and "Payment link" not in msg2
+
+
+def test_utr_link():
+    links = {"PI1": "https://pay/1"}
+    assert utr_link(links, "utr:PI1") == "https://pay/1"
+    assert utr_link(links, "utr:PI2") is None       # expired cache
+    assert utr_link(links, "gw:PI1") is None        # other menu
+    assert utr_link(links, None) is None
 
 
 def test_watch_interval():

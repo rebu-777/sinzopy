@@ -12,7 +12,7 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, Con
                           MessageHandler, filters)
 
 from paygate import (TERMINAL, PayGate, PayGateError, final_message, order_message, parse_amount,
-                     pick_gateway, watch_interval)
+                     pick_gateway, status_message, utr_link, watch_interval)
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -24,11 +24,12 @@ PG = PayGate(os.environ.get("PAYGATE_BASE_URL", "http://127.0.0.1:8001"), os.env
 
 PENDING: dict[int, dict] = {}    # chat_id -> {"step": "amount"|"gateway", "amount": str, "idem": uuid}
 ORDER_TXNS: dict[str, str] = {}  # order_id -> transaction id
+UTR_LINKS: dict[str, str] = {}   # order_id -> payment link (callback_data is capped at 64 bytes)
 WATCHING: set[asyncio.Task] = set()
 
 HELP = ("PayGate bot\n\n"
         "/create-order - create a Pay-In order\n"
-        "/status <order_id> - check an order\n"
+        "/status - check an order (by Order ID or UTR)\n"
         "/help - this message")
 
 
@@ -125,6 +126,10 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not allowed(update, context):
         return
     st = PENDING.get(update.effective_chat.id)
+    if st and st["step"] == "status":
+        PENDING.pop(update.effective_chat.id, None)
+        await status_lookup(update, (update.message.text or "").strip(), st.get("kind"))
+        return
     if not st or st["step"] != "amount":
         return
     c = cfg(context)
@@ -169,13 +174,53 @@ async def on_gateway(update: Update, context: ContextTypes.DEFAULT_TYPE):
     txn = data["transaction"]
     order_id = txn["order_id"]
     ORDER_TXNS[order_id] = txn["id"]
-    await q.edit_message_text(order_message(order_id, st["amount"], txn, data.get("pay_url")))
+    pay_url = data.get("pay_url")
+    markup = None
+    if pay_url:
+        UTR_LINKS[order_id] = pay_url
+        markup = InlineKeyboardMarkup([[InlineKeyboardButton("UTR submission", callback_data=f"utr:{order_id}")]])
+    await q.edit_message_text(order_message(order_id, st["amount"], txn, pay_url), reply_markup=markup)
     await alog(update, "/create-order", "CREATED", order_id=order_id, txn_id=txn["id"],
                gateway_id=gw, amount=st["amount"])
     task = asyncio.create_task(watch(context.application, chat_id, order_id, txn["id"], st["amount"],
                                     txn.get("payee_upi"), data.get("pay_url")))
     WATCHING.add(task)
     task.add_done_callback(WATCHING.discard)
+
+
+async def on_status_kind(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    if not allowed(update, context):
+        return
+    chat_id = update.effective_chat.id
+    st = PENDING.get(chat_id)
+    if not st or st["step"] != "status":
+        await q.edit_message_text("That menu has expired. Send /status again.")
+        return
+    choice = (q.data or "").split(":", 1)[1]
+    if choice == "cancel":
+        PENDING.pop(chat_id, None)
+        await q.edit_message_text("Cancelled.")
+        return
+    st["kind"] = choice
+    label = "Order ID" if choice == "order" else "UTR"
+    await q.edit_message_text(f"Send me the {label}:",
+                              reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Cancel", callback_data="st:cancel")]]))
+
+
+async def on_utr(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """'UTR submission' button: just re-sends this order's payment link (the gateway page has the UTR field)."""
+    q = update.callback_query
+    await q.answer()
+    if not allowed(update, context):
+        return
+    order_id = (q.data or "").split(":", 1)[1]
+    pay_url = utr_link(UTR_LINKS, q.data)
+    if not pay_url:
+        await q.message.reply_text("That payment link is no longer cached. Send /status <order_id> to get it again.")
+        return
+    await q.message.reply_text(f"UTR submission for {order_id}:\n{pay_url}")
 
 
 async def watch(app: Application, chat_id: int, order_id: str, txn_id: str, amount: str,
@@ -200,18 +245,28 @@ async def watch(app: Application, chat_id: int, order_id: str, txn_id: str, amou
                          amount=amount, result="SUCCESS" if status == "SUCCESS" else "FAILED",
                          error=None if status == "SUCCESS" else status)
             return
-    await app.bot.send_message(chat_id, f"Still pending - use /status {order_id}")
+    await app.bot.send_message(chat_id, f"Still pending - check /status {order_id}"
+                               + (f"\nPayment link: {pay_url}" if pay_url else ""))
 
 
 async def cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not allowed(update, context):
         return
-    if not context.args:
-        await update.message.reply_text("Usage: /status <order_id>")
+    if context.args:  # direct form stays: /status <order_id|utr|txn_id>
+        await status_lookup(update, context.args[0].strip())
         return
-    q = context.args[0].strip()
-    txn_id = ORDER_TXNS.get(q)
-    if not txn_id:
+    PENDING[update.effective_chat.id] = {"step": "status", "kind": None}
+    rows = [[InlineKeyboardButton("Order ID", callback_data="st:order"),
+             InlineKeyboardButton("UTR", callback_data="st:utr")],
+            [InlineKeyboardButton("Cancel", callback_data="st:cancel")]]
+    await update.message.reply_text("Search by what?", reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def status_lookup(update, q: str, kind: str | None = None):
+    if not q:
+        return
+    txn_id = ORDER_TXNS.get(q) if kind != "utr" else None
+    if not txn_id and kind != "utr":
         try:  # maybe it already is a transaction id
             data = await PG.payment_status(q)
             await reply_status(update, data["transaction"])
@@ -220,9 +275,11 @@ async def cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if exc.status != 404:
                 await update.message.reply_text(exc.message)
                 return
+    if not txn_id:
         found = await PG.find_payment(q)
         if not found:
-            await update.message.reply_text(f"No order found for {q}")
+            hint = " (UTR search works once the gateway has confirmed the payment)" if kind == "utr" else ""
+            await update.message.reply_text(f"No order found for {q}{hint}")
             await alog(update, "/status", "ERROR", error="not found")
             return
         txn_id = found["id"]
@@ -234,14 +291,14 @@ async def cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await reply_status(update, data["transaction"])
 
 
-async def reply_status(update: Update, txn: dict):
-    status = (txn.get("status") or "").upper()
-    lines = [f"Order {txn.get('order_id')}: {status}", f"Amount: Rs {txn.get('amount')}"]
-    if txn.get("payee_upi"):
-        lines.append(f"UPI: {txn['payee_upi']}")
-    if txn.get("utr"):
-        lines.append(f"UTR: {txn['utr']}")
-    await update.message.reply_text("\n".join(lines))
+async def reply_status(update: Update, txn: dict, pay_url: str | None = None):
+    markup = None
+    link = pay_url or txn.get("pay_url")
+    order_id = txn.get("order_id") or ""
+    if link and (txn.get("status") or "").upper() not in TERMINAL:
+        UTR_LINKS[order_id] = link
+        markup = InlineKeyboardMarkup([[InlineKeyboardButton("UTR submission", callback_data=f"utr:{order_id}")]])
+    await update.message.reply_text(status_message(txn, pay_url, TERMINAL), reply_markup=markup)
     result = "SUCCESS" if status == "SUCCESS" else ("FAILED" if status in TERMINAL else "CREATED")
     await alog(update, "/status", result, order_id=txn.get("order_id"), txn_id=txn.get("id"))
 
@@ -283,6 +340,8 @@ def main():
     app.add_handler(MessageHandler(filters.Regex(r"^/(?:create-order|create_order|create)(?:@[A-Za-z0-9_]+)?(?:\s|$)"), cmd_create))
     app.add_handler(CommandHandler("status", cmd_status))
     app.add_handler(CallbackQueryHandler(on_gateway, pattern=r"^gw:"))
+    app.add_handler(CallbackQueryHandler(on_status_kind, pattern=r"^st:"))
+    app.add_handler(CallbackQueryHandler(on_utr, pattern=r"^utr:"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_message))
     app.run_polling(allowed_updates=Update.ALL_TYPES)
 

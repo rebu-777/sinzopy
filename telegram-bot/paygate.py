@@ -65,13 +65,21 @@ def upi_vpa(value: str | None) -> str | None:
 
 
 def pay_text(order_id: str, amount: str, txn: dict, pay_url: str | None) -> str:
-    """Order created: show the UPI when the gateway sent one (VPA or upi:// intent), else the link."""
+    """Order created: show the UPI when the gateway sent one (VPA or upi:// intent), plus the link.
+
+    The payment link is always included when present: it is the gateway's hosted page
+    for this order, where a stuck payment can be re-attempted or its UTR submitted.
+    """
     upi = upi_vpa(txn.get("payee_upi"))
     if upi:
-        return f"Order {order_id} created. Amount: Rs {amount}. Pay to UPI: {upi}"
-    if txn.get("payee_upi"):
-        return f"Order {order_id} created. Amount: Rs {amount}. Pay here: {txn['payee_upi']}"
-    return f"Direct UPI is not supported by this gateway. Use this payment link instead: {pay_url}"
+        msg = f"Order {order_id} created. Amount: Rs {amount}. Pay to UPI: {upi}"
+    elif txn.get("payee_upi"):
+        msg = f"Order {order_id} created. Amount: Rs {amount}. Pay here: {txn['payee_upi']}"
+    else:
+        msg = f"Direct UPI is not supported by this gateway. Use this payment link instead: {pay_url}"
+    if pay_url and str(pay_url) not in msg:
+        msg += f"\nPayment link: {pay_url}"
+    return msg
 
 
 def order_message(order_id: str, amount: str, txn: dict, pay_url: str | None) -> str:
@@ -79,17 +87,43 @@ def order_message(order_id: str, amount: str, txn: dict, pay_url: str | None) ->
 
 
 def final_message(order_id: str, amount: str, txn: dict, payee: str | None = None, pay_url: str | None = None) -> str:
-    """Terminal status message: result, amount, the UPI paid to (or link), UTR."""
+    """Terminal status message: result, amount, the UPI paid to (or link), UTR.
+
+    The payment link is also shown for non-SUCCESS results, so a failed or expired
+    order still has a way forward (re-attempt / submit UTR on the gateway page).
+    """
     status = (txn.get("status") or "").upper()
     lines = [f"Order {order_id}: {status}", f"Amount: Rs {amount}"]
     upi = upi_vpa(txn.get("payee_upi")) or upi_vpa(payee)
     if upi:
         lines.append(f"Paid to UPI: {upi}")
-    elif pay_url:
+    if pay_url and (not upi or status != "SUCCESS"):
         lines.append(f"Payment link: {pay_url}")
     if txn.get("utr"):
         lines.append(f"UTR: {txn['utr']}")
     return "\n".join(lines)
+
+
+def status_message(txn: dict, pay_url: str | None = None, terminal=("SUCCESS", "FAILED", "EXPIRED")) -> str:
+    """/status reply: order, amount, clean UPI (never the raw upi:// intent), UTR, open-order link."""
+    status = (txn.get("status") or "").upper()
+    lines = [f"Order {txn.get('order_id')}: {status}", f"Amount: Rs {txn.get('amount')}"]
+    upi = upi_vpa(txn.get("payee_upi"))
+    if upi:
+        lines.append(f"UPI: {upi}")
+    if txn.get("utr"):
+        lines.append(f"UTR: {txn['utr']}")
+    link = pay_url or txn.get("pay_url")
+    if link and status not in terminal:
+        lines.append(f"Payment link: {link}")
+    return "\n".join(lines)
+
+
+def utr_link(links: dict, callback_data: str | None) -> str | None:
+    """Callback data 'utr:<order_id>' -> the cached payment link (Telegram caps callback_data at 64 bytes)."""
+    if not callback_data or not callback_data.startswith("utr:"):
+        return None
+    return links.get(callback_data.split(":", 1)[1])
 
 
 def watch_interval(watched: int) -> int:
