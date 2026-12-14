@@ -722,7 +722,8 @@ class HelloPayGateway(PaymentGateway):
             "mchOrderNo": order_id, "phone": mobile, "name": str(c.get("name") or "").strip() or "Customer", "email": email,
             "amount": str(amount), "currency": "INR", "returnUrl": return_url, "notifyUrl": notify_url})
         return {"gateway_order_no": d.get("orderNo"), "gateway_status": "1", "status": "INITIATED",
-                "pay_url": d.get("jumpUrl") or None, "merchant_fee": d.get("fee"), "raw": d}
+                "pay_url": d.get("jumpUrl") or None, "payee_upi": d.get("receiveAccount") or None,
+                "merchant_fee": d.get("fee"), "raw": d}
 
     def _result(self, kind: str, d: dict) -> dict:
         status = str(d.get("status") if d.get("status") is not None else "")

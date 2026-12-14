@@ -62,6 +62,7 @@ export default function Bot() {
   const [testChat, setTestChat] = useState("");
   const [testMsg, setTestMsg] = useState("PayGate bot test message");
   const [testing, setTesting] = useState(false);
+  const [tokenDraft, setTokenDraft] = useState("");
 
   const [q, setQ] = useState("");
   const [dq, setDq] = useState("");
@@ -136,6 +137,25 @@ export default function Bot() {
               onChange={(e) => /^\d{0,4}$/.test(e.target.value) && setCfg({ ...cfg, bot_poll_seconds: e.target.value })}
               onBlur={() => Number(cfg.bot_poll_seconds) >= 5 && patch({ bot_poll_seconds: Number(cfg.bot_poll_seconds) })} />
           </div>
+        </div>
+        <div className="space-y-1.5">
+          <Label className="text-xs">Telegram bot token</Label>
+          <div className="flex gap-2">
+            <Input type="password" className="h-[38px] font-mono" data-testid="bot-token-input"
+              placeholder={cfg.bot_telegram_token_set ? "Token is set — enter a new one to replace, or leave blank" : "123456:ABC-DEF… (from @BotFather)"}
+              value={tokenDraft} onChange={(e) => setTokenDraft(e.target.value)} />
+            <Button type="button" variant="outline" className="h-[38px] whitespace-nowrap" disabled={!tokenDraft.trim() || saving}
+              onClick={() => { patch({ bot_telegram_token: tokenDraft.trim() }); setTokenDraft(""); }} data-testid="bot-token-save">Save token</Button>
+            {cfg.bot_telegram_token_set && (
+              <Button type="button" variant="ghost" className="h-[38px] text-red-600 whitespace-nowrap" disabled={saving}
+                onClick={() => patch({ bot_telegram_token: "" })} data-testid="bot-token-clear">Clear</Button>
+            )}
+          </div>
+          <p className="text-xs text-slate-500" data-testid="bot-token-status">
+            {cfg.bot_telegram_token_set
+              ? "A token is configured (stored encrypted in settings). The server env value is no longer needed."
+              : "No token set — set it here, or add TELEGRAM_BOT_TOKEN to the server env as a fallback."}
+          </p>
         </div>
         <div className="grid sm:grid-cols-2 gap-4">
           <ChipList label="Allowed Telegram user IDs" hint="Empty = nobody (users must be listed)" testId="bot-user-ids"

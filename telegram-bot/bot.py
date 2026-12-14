@@ -2,11 +2,12 @@
 import asyncio
 import logging
 import os
+import re
 import time
 import uuid
 
 from dotenv import load_dotenv
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, ContextTypes,
                           MessageHandler, filters)
 
@@ -38,13 +39,18 @@ def cfg(context) -> dict:
 def allowed(update, context) -> bool:
     """bot_enabled and the Telegram user/chat must be allowed; otherwise stay SILENT."""
     c = cfg(context)
-    if not c.get("enabled"):
-        return False
     user, chat = update.effective_user, update.effective_chat
-    if user is None or str(user.id) not in {str(i) for i in c.get("allowed_user_ids") or []}:
-        return False
-    chats = {str(i) for i in c.get("allowed_chat_ids") or []}
-    return not chats or str(chat.id) in chats
+    ok = bool(c.get("enabled")) and user is not None
+    if ok:
+        ok = str(user.id) in {str(i) for i in c.get("allowed_user_ids") or []}
+    if ok:
+        chats = {str(i) for i in c.get("allowed_chat_ids") or []}
+        ok = not chats or str(chat.id) in chats
+    if not ok:
+        log.info("ignored: enabled=%s user=%s chat=%s allowed_users=%s allowed_chats=%s",
+                 c.get("enabled"), getattr(user, "id", None), getattr(chat, "id", None),
+                 c.get("allowed_user_ids"), c.get("allowed_chat_ids"))
+    return ok
 
 
 async def alog(update, command: str, result: str, **fields):
@@ -90,8 +96,29 @@ async def cmd_create(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("No payment gateway is available right now.")
         await alog(update, "/create-order", "REJECTED", error="no gateway")
         return
+    # Allow an inline amount: "/create-order 111" (CommandHandler args or regex text).
+    parts = list(context.args or [])
+    if not parts:
+        m = re.match(r"^/\S+\s+(.+)$", (update.message.text or "").strip())
+        if m:
+            parts = [m.group(1)]
+    if parts:
+        try:
+            amt = parse_amount(" ".join(parts), c.get("payin_min") or 0, c.get("payin_max") or 10**9)
+        except ValueError as exc:
+            await update.message.reply_text(str(exc))
+            return
+        PENDING[update.effective_chat.id] = {"step": "gateway", "amount": str(amt), "idem": str(uuid.uuid4())}
+        await ask_gateway(update, c)
+        return
     PENDING[update.effective_chat.id] = {"step": "amount", "idem": str(uuid.uuid4())}
     await update.message.reply_text(f"Amount? (₹{c.get('payin_min')} – ₹{c.get('payin_max')})")
+
+
+async def ask_gateway(update, c):
+    rows = [[InlineKeyboardButton(g["name"], callback_data=f"gw:{g['id']}")] for g in c["gateways"]]
+    rows.append([InlineKeyboardButton("Default", callback_data="gw:default")])
+    await update.message.reply_text("Gateway?", reply_markup=InlineKeyboardMarkup(rows))
 
 
 async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -227,6 +254,15 @@ async def post_init(app: Application):
     except Exception as exc:
         log.warning("login failed: %s", exc)
     await fetch_config(app)
+    # "/create_order" in the menu (underscore: Telegram forbids hyphens in menu commands).
+    try:
+        await app.bot.set_my_commands([
+            BotCommand("create_order", "Create a Pay-In order"),
+            BotCommand("status", "Check an order by ID"),
+            BotCommand("help", "Show help"),
+        ])
+    except Exception as exc:
+        log.warning("set_my_commands failed: %s", exc)
     app.bot_data["config_task"] = asyncio.create_task(config_loop(app))
 
 
@@ -240,9 +276,11 @@ async def post_shutdown(app: Application):
 def main():
     app = (Application.builder().token(os.environ["BOT_TOKEN"])
            .post_init(post_init).post_shutdown(post_shutdown).build())
-    # Telegram command names allow no hyphen: "/create-order" arrives as command "create".
+    # Telegram command names allow no hyphen, so "/create-order" is caught by the
+    # Regex MessageHandler below; CommandHandler only registers the valid spellings.
     app.add_handler(CommandHandler(["start", "help"], cmd_help))
     app.add_handler(CommandHandler(["create", "create_order"], cmd_create))
+    app.add_handler(MessageHandler(filters.Regex(r"^/(?:create-order|create_order|create)(?:@[A-Za-z0-9_]+)?(?:\s|$)"), cmd_create))
     app.add_handler(CommandHandler("status", cmd_status))
     app.add_handler(CallbackQueryHandler(on_gateway, pattern=r"^gw:"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_message))

@@ -2,6 +2,7 @@
 import asyncio
 import math
 import re
+import urllib.parse
 from decimal import Decimal
 
 import httpx
@@ -52,18 +53,38 @@ def pick_gateway(cfg: dict, choice: str | None) -> str | None:
     return None
 
 
-def order_message(order_id: str, amount: str, txn: dict, pay_url: str | None) -> str:
+def upi_vpa(value: str | None) -> str | None:
+    """'upi://pay?pa=x@y&pn=..' -> 'x@y'. A plain VPA passes through."""
+    if not value:
+        return None
+    v = value.strip()
+    if v.lower().startswith("upi://"):
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(v).query)
+        return (q.get("pa") or [None])[0]
+    return v if "@" in v and " " not in v else None
+
+
+def pay_text(order_id: str, amount: str, txn: dict, pay_url: str | None) -> str:
+    """Order created: show the UPI when the gateway sent one (VPA or upi:// intent), else the link."""
+    upi = upi_vpa(txn.get("payee_upi"))
+    if upi:
+        return f"Order {order_id} created. Amount: Rs {amount}. Pay to UPI: {upi}"
     if txn.get("payee_upi"):
-        return f"Order {order_id} created. Amount: Rs {amount}. Pay to UPI: {txn['payee_upi']}"
+        return f"Order {order_id} created. Amount: Rs {amount}. Pay here: {txn['payee_upi']}"
     return f"Direct UPI is not supported by this gateway. Use this payment link instead: {pay_url}"
+
+
+def order_message(order_id: str, amount: str, txn: dict, pay_url: str | None) -> str:
+    return pay_text(order_id, amount, txn, pay_url)
 
 
 def final_message(order_id: str, amount: str, txn: dict, payee: str | None = None, pay_url: str | None = None) -> str:
     """Terminal status message: result, amount, the UPI paid to (or link), UTR."""
     status = (txn.get("status") or "").upper()
     lines = [f"Order {order_id}: {status}", f"Amount: Rs {amount}"]
-    if txn.get("payee_upi") or payee:
-        lines.append(f"Paid to UPI: {txn.get('payee_upi') or payee}")
+    upi = upi_vpa(txn.get("payee_upi")) or upi_vpa(payee)
+    if upi:
+        lines.append(f"Paid to UPI: {upi}")
     elif pay_url:
         lines.append(f"Payment link: {pay_url}")
     if txn.get("utr"):

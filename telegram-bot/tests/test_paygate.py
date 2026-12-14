@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from paygate import (PayGate, PayGateError, final_message, map_error, order_message, parse_amount,
-                     pick_gateway, watch_interval)
+                     pay_text, pick_gateway, watch_interval)
 
 CFG = {"enabled": True, "active_gateway_id": "g1", "default_gateway_id": "g2",
        "gateways": [{"id": "g1", "name": "One"}, {"id": "g2", "name": "Two"}]}
@@ -45,6 +45,19 @@ def test_no_payee_upi_message():
     assert "payment link" in msg and "https://pay/1" in msg and "UPI:" not in msg
     msg2 = order_message("PI2", "100.00", {"payee_upi": "x@upi"}, "https://pay/2")
     assert "x@upi" in msg2 and "payment link" not in msg2
+
+
+def test_pay_text_shows_vpa_from_upi_intent():
+    intent = "upi://pay?am=111.00&cu=INR&pa=6370897285%40mbkns&pn=Ishnar"
+    msg = pay_text("PI1", "111.00", {"payee_upi": intent}, None)
+    assert "Pay to UPI: 6370897285@mbkns" in msg
+    assert "upi://" not in msg
+
+
+def test_pay_text_falls_back_to_link():
+    msg = pay_text("PI2", "10.00", {"payee_upi": None}, "https://pay.example/x")
+    assert "https://pay.example/x" in msg
+    assert "Direct UPI is not supported" in msg
 
 
 def test_final_message():

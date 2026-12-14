@@ -13,7 +13,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from auth import require_admin
-from core import audit, d128, db, get_settings, money_str, new_id, now, rate_limit, serialize, to_money
+from core import audit, d128, db, decrypt, encrypt, get_settings, money_str, new_id, now, rate_limit, serialize, to_money
 from queries import parse_dt
 from transactions import _payin_ready, payin_gateways
 
@@ -35,7 +35,19 @@ EXPORT_COLS = [("created_at", "Time"), ("chat_id", "Chat ID"), ("chat_title", "G
 
 
 def _bot_block(s: dict) -> dict:
-    return {k: s.get(k, v) for k, v in BOT_DEFAULTS.items()}
+    out = {k: s.get(k, v) for k, v in BOT_DEFAULTS.items()}
+    out["bot_telegram_token_set"] = bool(s.get("bot_telegram_token_enc"))
+    return out
+
+
+def _telegram_token(s: dict) -> str | None:
+    enc = s.get("bot_telegram_token_enc")
+    if enc:
+        try:
+            return decrypt(enc)
+        except Exception:
+            pass
+    return os.environ.get("TELEGRAM_BOT_TOKEN") or None
 
 
 def _aware(dt):
@@ -95,6 +107,7 @@ class BotConfigIn(BaseModel):
     bot_allowed_user_ids: list[str] | None = None
     bot_allowed_chat_ids: list[str] | None = None
     bot_poll_seconds: int | None = Field(default=None, ge=5, le=3600)
+    bot_telegram_token: str | None = Field(default=None, max_length=200)
 
 
 class BotTestIn(BaseModel):
@@ -112,6 +125,12 @@ async def admin_bot_config(admin: dict = Depends(require_admin)):
 async def admin_bot_config_update(body: BotConfigIn, request: Request, admin: dict = Depends(require_admin)):
     cur = await get_settings()
     upd = body.model_dump(exclude_unset=True)
+    changes = {}
+    if "bot_telegram_token" in upd:
+        raw = (upd.pop("bot_telegram_token") or "").strip()
+        new_enc = encrypt(raw) if raw else None
+        changes["bot_telegram_token"] = {"from": bool(cur.get("bot_telegram_token_enc")), "to": bool(new_enc)}
+        upd["bot_telegram_token_enc"] = new_enc
     for key in ("bot_active_gateway_id", "bot_default_gateway_id"):
         if key in upd:
             await _check_gateway(upd[key])
@@ -119,7 +138,8 @@ async def admin_bot_config_update(body: BotConfigIn, request: Request, admin: di
         if key in upd:
             upd[key] = _clean_ids(upd[key])
     if upd:
-        changes = {k: {"from": cur.get(k, BOT_DEFAULTS[k]), "to": v} for k, v in upd.items()}
+        generic = {k: v for k, v in upd.items() if k != "bot_telegram_token_enc"}
+        changes.update({k: {"from": cur.get(k, BOT_DEFAULTS[k]), "to": v} for k, v in generic.items()})
         upd["updated_at"] = now()
         await db.system_settings.update_one({"_id": "global"}, {"$set": upd})
         await audit(admin, "bot.config.update", "settings", "global", changes, request)
@@ -155,7 +175,7 @@ async def admin_bot_logs_export(admin: dict = Depends(require_admin), q: str | N
 
 @admin_router.post("/test")
 async def admin_bot_test(body: BotTestIn, request: Request, admin: dict = Depends(require_admin)):
-    token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    token = _telegram_token(await get_settings())
     if not token:
         raise HTTPException(400, "Telegram bot token is not configured on the server")
     try:
