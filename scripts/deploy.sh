@@ -18,7 +18,8 @@ APP_DIR=${APP_DIR:-/opt/sinzopy-app}
 BRANCH=${BRANCH:-main}
 BACKEND_PORT=${BACKEND_PORT:-8002}
 SERVICE=${SERVICE:-backend}
-HEALTH_URL=${HEALTH_URL:-http://127.0.0.1:$BACKEND_PORT/api/health}
+EXPLICIT_HEALTH=${HEALTH_URL:-}
+HEALTH_URL=${HEALTH_URL:-}
 
 cd "$APP_DIR"
 
@@ -80,11 +81,21 @@ deploy() {
     docker logs --tail 40 "$cid" >&2 || true
     return 1
   fi
+  # The live stack publishes the backend on a host port of its own choosing (8003 on
+  # app.sinzopy.com), so ask the container instead of assuming one: asserting 8002 here
+  # failed a deploy that had in fact started correctly.
+  published=$(docker port "$cid" 2>/dev/null | sed -n 's/.*:\([0-9][0-9]*\)$/\1/p' | head -1)
   echo "==> container $cid published: $(docker port "$cid" | tr '\n' ' ')"
-  if ! docker port "$cid" | grep -q ":$BACKEND_PORT$"; then
-    echo "container $cid does not publish $BACKEND_PORT:" >&2
+  if [ -z "$published" ]; then
+    echo "container $cid publishes no host port:" >&2
     docker port "$cid" >&2 || true
     return 1
+  fi
+  if [ -n "$EXPLICIT_HEALTH" ]; then
+    HEALTH_URL=$EXPLICIT_HEALTH
+  else
+    HEALTH_URL="http://127.0.0.1:$published/api/health"
+    [ "$published" != "$BACKEND_PORT" ] && echo "    live port is $published (BACKEND_PORT=$BACKEND_PORT); health check follows the container"
   fi
 
   echo "==> health check $HEALTH_URL"

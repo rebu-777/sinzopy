@@ -189,7 +189,8 @@ On app.sinzopy.com -> Admin -> Telegram Bot:
 - **Allowed Telegram user IDs**: your own id (empty = nobody is allowed).
 - **Allowed chat IDs**: the group id, or empty for all groups.
 - **Active / default gateway**: what the bot's `Default` button resolves to; must be
-  Pay-In-ready.
+  Pay-In-ready. **Set this**: with it empty the `Default` entry answers "No payment gateway
+  is configured for the bot" (the explicit gateway buttons still work).
 - **Gateways in the bot's menu**: hide the ones you do not want offered as buttons.
 - **Message templates**: order / status / final, filled with live values at command time.
   Allowed tags `<b> <code> <a href> <tg-emoji emoji-id>`; placeholders
