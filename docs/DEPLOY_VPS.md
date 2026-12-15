@@ -42,8 +42,10 @@ passed against the **live** backend on 8003 — so nothing on app.sinzopy.com ch
 Confirm the container names first. This lists them; nothing is deleted:
 
 ```bash
-docker ps -a --format '{{.Names}}\t{{.ProjectLabel}}\t{{.Status}}' | grep -w sinzopy
+docker ps -a --format '{{.Names}}\t{{.Label "com.docker.compose.project"}}' | grep -w sinzopy
 ```
+
+(`{{.ProjectLabel}}` is not a valid field on older Docker — use the `.Label` form above.)
 
 Only if you see `sinzopy-backend-1` and `sinzopy-mongo-1` with project label `sinzopy`, remove
 that stack and the empty volume it created. This is safe **only** for that project name:
@@ -98,10 +100,19 @@ deploy that had in fact started correctly.
 The bot logs in as an ordinary user, so it needs an account that is `role: user`,
 `approval: APPROVED` (missing counts as approved), `status: ACTIVE`, **MFA off**.
 
-The account in your laptop's `.env` (`majdoor`) lives in the **local** database — see the
-last section — so it does not exist on the server unless you create it there. Simplest is to
-create the same username and password on live: **Admin -> Users -> Add user** on
-app.sinzopy.com, then confirm from the server:
+The account in the laptop's `.env` (`majdoor`) is a row in the **local** database — see the
+last section. Check whether the live server accepts those credentials before creating
+anything; the bot needs a 200 here:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://app.sinzopy.com/api/auth/login \
+  -H 'Content-Type: application/json' \
+  --data-binary '{"username":"majdoor","password":"<the password from the bot .env>"}'
+```
+
+`200` means the bot can log in and nothing else is needed. `401` means create or reset the
+account in the panel (**Admin -> Users -> Add user**, or reset its password), then confirm
+from the server:
 
 ```bash
 docker exec -it sinzopyapp-backend-1 python -c "
