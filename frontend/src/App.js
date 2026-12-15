@@ -27,6 +27,7 @@ import Users from "@/pages/admin/Users";
 import Reports from "@/pages/admin/Reports";
 import AuditLogs from "@/pages/admin/AuditLogs";
 import SettingsPage from "@/pages/admin/Settings";
+import BotPage from "@/pages/admin/Bot";
 
 function Guard({ role, children }) {
   const { user, loading } = useAuth();
@@ -74,6 +75,7 @@ export default function App() {
             <Route path="/admin/reports" element={<Reports />} />
             <Route path="/admin/audit" element={<AuditLogs />} />
             <Route path="/admin/settings" element={<SettingsPage />} />
+            <Route path="/admin/bot" element={<BotPage />} />
             <Route path="/admin/demo-ids" element={<DemoIds />} />
             <Route path="/admin/featured-games" element={<FeaturedGames />} />
             <Route path="/admin/account" element={<Account />} />

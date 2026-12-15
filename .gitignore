@@ -106,3 +106,8 @@ app.zip
 frontend_build/
 # stray container artifact, not consulted by git
 .gitconfig
+
+# Local agent workspace, session state and runtime logs
+.superpowers/
+.claude_state.md
+*.log

@@ -19,7 +19,6 @@ distro==1.9.0
 dnspython==2.9.2
 ecdsa==0.19.2
 email-validator==2.4.0
-emergentintegrations==0.2.2
 et_xmlfile==2.0.0
 execnet==2.1.2
 fastapi==0.110.1
@@ -58,7 +57,6 @@ jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
 lazy-importer==0.1.0
 librt==0.17.0
-litellm @ https://customer-assets.emergentagent.com/internal-asset/library/litellm-1.80.0-py3-none-any.whl#sha256=adf398c513273de9341f61822296c6b2145f7f2dc4a69daf3ac04829f5bde3f8
 markdown-it-py==4.3.0
 MarkupSafe==3.0.4
 mccabe==0.7.0

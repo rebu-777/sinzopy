@@ -1,9 +1,6 @@
 import { useState } from "react";
 import { Link, Navigate } from "react-router-dom";
-import { CheckCircle2, Lock, Mail, User } from "lucide-react";
-import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
+import { AlertTriangle, ArrowRight, CheckCircle2, Lock, Mail, User } from "lucide-react";
 import { api, errMsg } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { HumanCheck } from "@/components/HumanCheck";
@@ -44,37 +41,40 @@ export default function Signup() {
   };
 
   const field = (k, label, Icon, props = {}) => (
-    <div className="space-y-1.5">
-      <Label htmlFor={`su-${k}`}>{label}</Label>
-      <div className="relative">
-        <Icon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-        <Input id={`su-${k}`} data-testid={`signup-${k}-input`} className="pl-9 h-11 bg-white" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} {...props} />
+    <div>
+      <label className="auth-label" htmlFor={`su-${k}`}>{label}</label>
+      <div className="auth-field">
+        <Icon className="auth-icon" />
+        <input id={`su-${k}`} data-testid={`signup-${k}-input`} className="auth-input" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} {...props} />
       </div>
-      {errors[k] && <p className="text-xs text-red-700" data-testid={`signup-${k}-error`}>{errors[k]}</p>}
+      {errors[k] && <p className="auth-note text-[var(--hot)]" data-testid={`signup-${k}-error`}>{errors[k]}</p>}
     </div>
   );
 
   return (
     <AuthShell>
       {done ? (
-        <div className="text-center py-4" data-testid="signup-success">
-          <CheckCircle2 className="h-12 w-12 text-emerald-600 mx-auto" />
-          <h2 className="text-xl font-semibold mt-4">Account created</h2>
-          <p className="text-sm text-slate-600 mt-2 leading-relaxed">{done}</p>
-          <Link to="/login" className="inline-block mt-6 text-[#0353a4] font-semibold hover:underline" data-testid="signup-go-login">Go to log in</Link>
+        <div className="py-6 text-center" data-testid="signup-success">
+          <span className="lp-cut mx-auto grid h-16 w-16 place-items-center bg-[var(--lime)] text-black"><CheckCircle2 className="h-8 w-8" /></span>
+          <h2 className="lp-display mt-6 text-2xl">Account created</h2>
+          <p className="mt-3 text-sm leading-relaxed text-[var(--mute)]">{done}</p>
+          <Link to="/login" className="lp-btn mt-8 justify-center" data-testid="signup-go-login">Go to log in<ArrowRight className="h-4 w-4" /></Link>
         </div>
       ) : (
         <form onSubmit={submit} noValidate data-testid="signup-form">
-          <h2 className="text-2xl font-semibold tracking-tight">Create account</h2>
-          <p className="text-sm text-slate-500 mt-1 mb-7">Sign up to get started.</p>
-          <div className="space-y-4">
-            {field("username", "Username", User, { autoComplete: "username" })}
-            {field("email", "Email", Mail, { type: "email", autoComplete: "email" })}
-            {field("password", "Password", Lock, { type: "password", autoComplete: "new-password" })}
+          <div className="auth-badge"><User className="h-3 w-3" />Player access</div>
+          <h2 className="lp-display text-3xl leading-tight">Create your <span className="text-[var(--lime)]">account</span></h2>
+          <p className="mt-2 text-sm leading-relaxed text-[var(--mute)]">Register to play. We review every new account before it goes live.</p>
+          <div className="mt-8 space-y-5">
+            {field("username", "Username", User, { autoComplete: "username", placeholder: "player_one" })}
+            {field("email", "Email", Mail, { type: "email", autoComplete: "email", placeholder: "you@example.com" })}
+            {field("password", "Password", Lock, { type: "password", autoComplete: "new-password", placeholder: "8+ chars, letters & numbers" })}
           </div>
-          {error && <div className="mt-4 rounded-md bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-800" data-testid="signup-error">{error}</div>}
-          <Button type="submit" disabled={busy} data-testid="signup-submit-button" className="w-full h-11 mt-6 bg-[#0353a4] hover:bg-[#02366d] font-semibold">{busy ? "Creating…" : "Create account"}</Button>
-          <p className="mt-6 text-sm text-slate-600 text-center">Already registered? <Link to="/login" className="text-[#0353a4] font-semibold hover:underline" data-testid="signup-login-link">Log in</Link></p>
+          {error && <div className="auth-error" data-testid="signup-error"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{error}</div>}
+          <button type="submit" disabled={busy} data-testid="signup-submit-button" className="lp-btn mt-7 w-full justify-center">
+            {busy ? "Creating…" : "Create account"}<ArrowRight className="h-4 w-4" />
+          </button>
+          <p className="auth-foot">Already registered? <Link to="/login" className="auth-link" data-testid="signup-login-link">Log in</Link></p>
         </form>
       )}
     </AuthShell>

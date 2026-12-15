@@ -128,3 +128,32 @@
 .gm-big .gm-play { width: 84px; height: 84px; opacity: 0.95; }
 @media (min-width: 640px) { .gm-feature-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (min-width: 1024px) { .gm-feature-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 20px; } }
+
+/* ---- auth: login + signup ---- */
+.auth-wrap { position: relative; z-index: 10; display: grid; width: 100%; min-height: 100vh; align-items: center; gap: 56px; margin: 0 auto; padding: 56px 20px; max-width: 1140px; }
+@media (min-width: 1024px) { .auth-wrap { grid-template-columns: minmax(0, 1fr) 430px; } }
+.auth-side { display: flex; flex-direction: column; justify-content: center; }
+.auth-card { background: linear-gradient(160deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.015)); border: 1px solid var(--line); padding: 30px 24px; box-shadow: 0 30px 90px rgba(0, 0, 0, 0.6); }
+@media (min-width: 640px) { .auth-card { padding: 40px 36px; } }
+.auth-badge { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 20px; padding: 5px 12px; font-size: 11px; font-weight: 700; letter-spacing: 0.2em; text-transform: uppercase; color: var(--lime); background: rgba(200, 255, 46, 0.09); border: 1px solid rgba(200, 255, 46, 0.28); }
+.auth-field { position: relative; margin-top: 4px; }
+.auth-icon { position: absolute; left: 15px; top: 50%; width: 16px; height: 16px; transform: translateY(-50%); color: #6c7488; pointer-events: none; transition: color 0.18s ease; }
+.auth-field:focus-within .auth-icon { color: var(--lime); }
+.auth-label { display: block; margin-bottom: 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.22em; text-transform: uppercase; color: var(--mute); }
+.auth-input { display: block; width: 100%; height: 50px; padding: 0 16px 0 44px; font-size: 14px; color: #fff; background: #0a0d13; border: 1px solid var(--line); outline: none; transition: border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease; }
+.auth-input::placeholder { color: #666e82; }
+.auth-input:focus { border-color: var(--lime); background: #0c1018; box-shadow: 0 0 0 3px rgba(200, 255, 46, 0.14); }
+.auth-input:disabled { opacity: 0.5; cursor: not-allowed; }
+.auth-input.code { padding-left: 16px; text-align: center; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 20px; letter-spacing: 0.45em; }
+.auth-error { display: flex; align-items: flex-start; gap: 9px; margin-top: 18px; padding: 11px 13px; font-size: 13px; line-height: 1.5; color: #ffc2d2; background: rgba(255, 61, 110, 0.1); border-left: 2px solid var(--hot); }
+.auth-link { color: var(--lime); font-weight: 600; transition: color 0.18s ease; }
+.auth-link:hover { color: #e2ff7a; text-decoration: underline; }
+.auth-quiet { color: var(--mute); transition: color 0.18s ease; }
+.auth-quiet:hover { color: #fff; }
+.auth-foot { margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 14px; color: var(--mute); text-align: center; }
+.auth-note { margin-top: 10px; font-size: 12px; line-height: 1.6; color: var(--mute); }
+.auth-dialog[role="dialog"] { padding: 28px; background: #0d1017; border: 1px solid rgba(255, 255, 255, 0.12); color: #f3f5fa; font-family: "Chakra Petch", "Plus Jakarta Sans", sans-serif; }
+/* Dialog portals to document.body, outside .lp — colours hardcoded, no custom props. */
+.auth-dialog[role="dialog"] p { color: #9aa2b4; line-height: 1.65; }
+.auth-dialog[role="dialog"] h2 { font-family: "Russo One", "Chakra Petch", sans-serif; letter-spacing: 0.02em; text-transform: uppercase; }
+.auth-dialog[role="dialog"] button:last-child { color: #fff; }

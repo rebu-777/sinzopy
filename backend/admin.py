@@ -13,7 +13,7 @@ from pydantic import BaseModel, EmailStr, Field
 from auth import hash_password, public_user, require_admin
 from core import (MOBILE_RE, USERNAME_RE, audit, d128, db, encrypt, mask, money_str, new_id, now, serialize, to_money,
                   validate_password, decrypt)
-from gateways import GatewayError, GatewayNotAvailable, adapter_for, callback_ips_of, credentials_of, valid_base_url
+from gateways import GatewayError, GatewayNotAvailable, adapter_for, callback_ips_of, credentials_of, rw_public_key, valid_base_url
 from queries import parse_dt, sort_spec, txn_filter
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -165,8 +165,9 @@ class GatewayStatusIn(BaseModel):
 
 class GatewayConfigIn(BaseModel):
     merchant_no: str = Field(min_length=1, max_length=200)
-    api_key: str | None = Field(default=None, max_length=500)
+    api_key: str | None = Field(default=None, max_length=4000)  # RWPayPro DSA-1024 private key is ~600 base64 chars
     sign_salt: str | None = Field(default=None, max_length=500)
+    callback_pub_key: str | None = Field(default=None, max_length=4000)  # RWPayPro callback verification public key
     base_url: str | None = Field(default=None, max_length=300)
     callback_ips: str | None = Field(default=None, max_length=300)
 
@@ -231,6 +232,16 @@ async def configure_gateway(gw_id: str, body: GatewayConfigIn, request: Request,
             raise HTTPException(400, "The AES key must be exactly 16 characters")
         if salt:
             enc["sign_salt"] = encrypt(salt)
+    cb = (body.callback_pub_key or "").strip()
+    if gw.get("provider") == "rwpaypro":
+        if not cb and not enc.get("callback_pub_key"):
+            raise HTTPException(400, "The RWPayPro callback public key is required")
+        if cb:
+            try:
+                rw_public_key(cb)
+            except GatewayError:
+                raise HTTPException(400, "The RWPayPro callback public key is invalid")
+            enc["callback_pub_key"] = encrypt(cb)
     enc["merchant_no"] = encrypt(body.merchant_no.strip())
     enc["base_url"] = encrypt(base)
     if key:
