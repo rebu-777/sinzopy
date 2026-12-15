@@ -17,7 +17,7 @@ host is `app.sinzopy.com` (there is no `aap.` host).
 | --- | --- |
 | `/opt/sinzopy-app` | repo checkout on the server (branch `main`) |
 | `deploy/docker-compose.sinzopy.yml` | **the live stack** (untracked, project `sinzopyapp`, file lives on the server) |
-| `127.0.0.1:8002` | the live backend port |
+| `127.0.0.1:8003` | the live backend port (fixed by the live compose file; `8002` is only the script's default) |
 | `/opt/sinzopy-app/frontend/build` | frontend build output that nginx serves |
 | `/opt/sinzopy-app/telegram-bot` | bot checkout + `venv/` + `.env` |
 
@@ -37,7 +37,7 @@ the third stack and still printed `deployed main ... healthy`.
 
 It created `sinzopy-mongo-1` + `sinzopy-backend-1` (project `sinzopy`), whose backend never
 started (`Bind for 127.0.0.1:8001 failed: port is already allocated`), and its health check
-passed against the **live** backend on 8002 — so nothing on app.sinzopy.com changed.
+passed against the **live** backend on 8003 — so nothing on app.sinzopy.com changed.
 
 Confirm the container names first. This lists them; nothing is deleted:
 
@@ -87,9 +87,11 @@ to the empty stack). Then:
 cd /opt/sinzopy-app && bash scripts/deploy.sh
 ```
 
-Expect `published: 127.0.0.1:8002->8001/tcp` followed by `healthy` and
-`deployed main at <sha>`. If the container does not publish 8002, the script prints its logs
-and fails instead of claiming success.
+Expect the container's published port to be printed, followed by `healthy` and
+`deployed main at <sha>`. The script reads the host port from the container itself
+(`8001/tcp -> 127.0.0.1:8003` on this server) and health checks that port, so the
+`BACKEND_PORT` default is only a fallback — an earlier version asserted 8002 and failed a
+deploy that had in fact started correctly.
 
 ## 4. Bot: the PayGate account
 
@@ -128,25 +130,29 @@ BOT_USERNAME=majdoor
 BOT_PASSWORD=<the account password from the panel>
 ```
 
-**`PAYGATE_BASE_URL` must be the public HTTPS origin**, not `http://127.0.0.1:8002`. Two
+**`PAYGATE_BASE_URL` must be the public HTTPS origin**, not `http://127.0.0.1:8003`. Two
 reasons, both in the login path:
 
 - the session cookie is always set `Secure` (`auth.py:_set_cookies`), so an httpx client
-  talking plain HTTP stores it but never sends it back — verified locally: the cookie is
-  absent from a request to `http://127.0.0.1:8002`
+  talking plain HTTP stores it but never sends it back — verified locally, the cookie is
+  absent from a request to `http://127.0.0.1:8002` and to `http://app.sinzopy.com`, and
+  present only over `https://`
 - with `APP_ENV=production` the login response carries **no** bearer token (`token` is only
   returned when `APP_ENV != "production"`), so the cookie plus `X-CSRF-Token` is the only
   way in
 
-Over `http://127.0.0.1:8002` every bot call would end in `401 Not authenticated`, and the
-bot would re-login in a loop until the login rate limit (`20/60s` per IP) locks it out.
-Over `https://app.sinzopy.com` the cookie is accepted and the bot works.
+Over plain HTTP every bot call would end in `401 Not authenticated`, and the bot would
+re-login in a loop until the login rate limit (`20/60s` per IP) locks it out.
 
 ```bash
 sudo chmod 600 /opt/sinzopy-app/telegram-bot/.env
 ```
 
 ## 6. Bot: install and start
+
+**The OS user is not optional.** The unit runs as `paygate` (`User=paygate`). Without it,
+systemd fails with `status=217/USER` — `Failed to determine credentials for user 'paygate':
+Unknown user` — and the service restart-loops.
 
 ```bash
 sudo useradd -r -s /usr/sbin/nologin paygate 2>/dev/null || true
@@ -207,7 +213,7 @@ sudo systemctl is-active paygate-bot
 ```
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8002/api/health
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8003/api/health
 ```
 
 Then in Telegram: `/create-order 269` -> pick a gateway -> order message with the **UTR
