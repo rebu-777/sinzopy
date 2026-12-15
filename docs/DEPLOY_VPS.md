@@ -4,21 +4,58 @@ Two things run on the server, and they deploy separately:
 
 | Piece | How it runs | Deployed by |
 | --- | --- | --- |
-| App (frontend + backend API + mongo) | Docker, compose project `sinzopy` | `scripts/deploy.sh` |
+| App (frontend + backend API + mongo) | Docker, compose project `sinzopyapp` | `scripts/deploy.sh` |
 | Telegram bot | systemd unit `paygate-bot`, own Python venv | the steps below |
 
 The bot is **not** in the backend image (`deploy/Dockerfile` copies only `backend/`) and
 `scripts/deploy.sh` knows nothing about it, so a bot change needs its own restart.
 
-## Server layout (values `scripts/deploy.sh` assumes)
+## Server layout
 
 | Path | What |
 | --- | --- |
-| `/opt/sinzopy-app` | the repo checkout on the server |
-| `deploy/docker-compose.yml` | backend + mongo, compose project `sinzopy` |
-| `127.0.0.1:8002` | the backend port (`BACKEND_PORT=8002`) |
+| `/opt/sinzopy-app` | the repo checkout on the server (branch `main`) |
+| `deploy/docker-compose.sinzopy.yml` | **the live stack** (untracked, project `sinzopyapp`), file lives on the server |
+| `127.0.0.1:8002` | the live backend port |
 | `/opt/sinzopy-app/frontend/build` | frontend build output that nginx serves |
 | `/opt/sinzopy-app/telegram-bot` | bot checkout + `venv/` + `.env` |
+
+### Three stacks, and only one of them is live
+
+| Compose file | Project | What it is |
+| --- | --- | --- |
+| `deploy/docker-compose.sinzopy.yml` (server only) | `sinzopyapp` | **the live app.sinzopy.com stack** |
+| `/opt/paygate/...` | `paygate` | the sinzopy.com stack, backend on 8001 |
+| `deploy/docker-compose.yml` (in the repo) | `sinzopy` | a third stack with an **empty** mongo volume; publishes 8001 by default |
+
+Running the repo's `deploy/docker-compose.yml` is what causes two confusing symptoms: it
+creates `sinzopy-mongo-1` + `sinzopy-backend-1` with a warning about "port is already
+allocated" on 8001, and because the health check points at **8002** (the live backend,
+still serving while untouched) the deploy still prints `deployed ... healthy`. The script
+now refuses to fall back to that file and verifies the container it actually rebuilt.
+
+If that stack has been created, remove it (it holds no data — its volume was made empty
+seconds earlier). Confirm the names first:
+
+```bash
+docker ps -a --format '{{.Names}}\t{{.ProjectLabel}}\t{{.Status}}' | grep -w sinzopy
+```
+
+Then, only if you see `sinzopy-mongo-1` and `sinzopy-backend-1` with project label `sinzopy`:
+
+```bash
+cd /opt/sinzopy-app && sudo docker compose -p sinzopy -f deploy/docker-compose.yml down -v
+```
+
+`-v` deletes that new, empty volume. Never run it against `sinzopyapp` (the live stack) or
+`paygate`.
+
+### Find the live stack's real identity
+
+```bash
+docker inspect "$(docker ps -qf name=sinzopyapp-backend)" \
+  --format 'project={{index .Config.Labels "com.docker.compose.project"}} file={{index .Config.Labels "com.docker.compose.project.config_files"}}'
+```
 
 Check the nginx root before the first deploy — `deploy.sh` builds the frontend but never
 copies it anywhere, so nginx must serve `frontend/build` in place:
@@ -47,16 +84,24 @@ cd /opt/sinzopy-app && BACKEND_PORT=8002 BRANCH=main bash scripts/deploy.sh
 
 `/api/bot/*` is gated by `X-Bot-Key`, compared against `BOT_API_KEY` in
 `/opt/sinzopy-app/backend/.env`. Without it every bot request is `401 Invalid bot key`.
+The bot's own `.env` must carry the **same** value.
+
+Write a real key — do not paste the placeholder text itself, and do not leave a
+`BOT_API_KEY=<...>` literal in the file:
 
 ```bash
-grep -n "BOT_API_KEY\|TELEGRAM_BOT_TOKEN" /opt/sinzopy-app/backend/.env
+cd /opt/sinzopy-app/backend
+sudo sed -i '/^BOT_API_KEY=/d' .env
+KEY=$(openssl rand -hex 24)
+printf 'BOT_API_KEY=%s\n' "$KEY" | sudo tee -a .env >/dev/null
+printf '%s\n' "$KEY" | sudo tee /root/.bot_api_key >/dev/null && sudo chmod 600 /root/.bot_api_key
+echo "BOT_API_KEY written (stored in /root/.bot_api_key for the bot's .env)"
 ```
 
-If `BOT_API_KEY` is missing, add a long random value to that file, then restart the
-backend so it picks it up:
+Then recreate the backend so it picks the value up — with the live compose file:
 
 ```bash
-sudo docker compose -p sinzopy -f /opt/sinzopy-app/deploy/docker-compose.yml up -d --build backend
+cd /opt/sinzopy-app && sudo docker compose -f deploy/docker-compose.sinzopy.yml up -d backend
 ```
 
 `TELEGRAM_BOT_TOKEN` is optional and used only by the admin "send test message" action.
