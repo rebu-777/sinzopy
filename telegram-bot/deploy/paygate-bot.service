@@ -1,14 +1,14 @@
 [Unit]
 Description=PayGate Telegram bot
-After=network-online.target paygate.service
+After=network-online.target docker.service
 Wants=network-online.target
 
 [Service]
 Type=simple
 User=paygate
-WorkingDirectory=/opt/paygate/telegram-bot
-EnvironmentFile=/opt/paygate/telegram-bot/.env
-ExecStart=/opt/paygate/telegram-bot/venv/bin/python bot.py
+WorkingDirectory=/opt/sinzopy-app/telegram-bot
+EnvironmentFile=/opt/sinzopy-app/telegram-bot/.env
+ExecStart=/opt/sinzopy-app/telegram-bot/venv/bin/python bot.py
 Restart=always
 RestartSec=5
 
