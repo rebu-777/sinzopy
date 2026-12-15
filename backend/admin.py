@@ -168,6 +168,7 @@ class GatewayConfigIn(BaseModel):
     api_key: str | None = Field(default=None, max_length=4000)  # RWPayPro DSA-1024 private key is ~600 base64 chars
     sign_salt: str | None = Field(default=None, max_length=500)
     callback_pub_key: str | None = Field(default=None, max_length=4000)  # RWPayPro callback verification public key
+    channel_no: str | None = Field(default=None, max_length=10)  # ArunPay collection channel (1111 on test)
     base_url: str | None = Field(default=None, max_length=300)
     callback_ips: str | None = Field(default=None, max_length=300)
 
@@ -242,6 +243,14 @@ async def configure_gateway(gw_id: str, body: GatewayConfigIn, request: Request,
             except GatewayError:
                 raise HTTPException(400, "The RWPayPro callback public key is invalid")
             enc["callback_pub_key"] = encrypt(cb)
+    ch = (body.channel_no or "").strip()
+    if gw.get("provider") == "arunpay":
+        if not ch and not enc.get("channel_no"):
+            raise HTTPException(400, "The collection channel number is required (1111 on test)")
+        if ch and not ch.isdigit():
+            raise HTTPException(400, "The channel number must be digits")
+        if ch:
+            enc["channel_no"] = encrypt(ch)
     enc["merchant_no"] = encrypt(body.merchant_no.strip())
     enc["base_url"] = encrypt(base)
     if key:

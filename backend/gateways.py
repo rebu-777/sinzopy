@@ -950,13 +950,126 @@ class RWPayProGateway(PaymentGateway):
         return (RW_PAYIN_MAP if kind == "payin" else RW_PAYOUT_MAP).get(str(gateway_status or ""))
 
 
+# ---------------------------------------------------------------- ArunPay (/api/india, MD5, amounts in paise)
+
+AR_PAYIN_MAP = {"1": "PENDING", "2": "SUCCESS", "3": "FAILED"}
+
+
+def ar_sign(params: dict, key: str) -> str:
+    """sign = upper(MD5(stringA + "&key=" + secret)); stringA = ASCII-sorted k=v joined by &."""
+    kept = {k: str(v) for k, v in params.items() if k != "sign" and v is not None and str(v) != ""}
+    string_a = "&".join(f"{k}={kept[k]}" for k in sorted(kept))
+    return hashlib.md5((string_a + "&key=" + key).encode("utf-8")).hexdigest().upper()
+
+
+def _ar_cents(amount) -> int:
+    return int((gw_dec(amount) * 100).to_integral_value())
+
+
+def _ar_rupees(cents) -> str:
+    return f"{gw_dec(cents) / 100:.2f}"
+
+
+class ArunPayGateway(PaymentGateway):
+    provider = "arunpay"
+    payout_methods = []  # payout docs not provided yet
+    webhook_ack = "success"
+
+    def _sig(self, body: dict) -> str:
+        return ar_sign(body, self.credentials["api_key"])
+
+    async def _call(self, path: str, payload: dict) -> dict:
+        body = {"mchNo": self.credentials["merchant_no"], **payload}
+        body["sign"] = self._sig(body)
+        try:
+            async with httpx.AsyncClient(timeout=25.0, proxy=self.credentials.get("proxy_url") or None) as http:
+                resp = await http.post(self.credentials["base_url"].rstrip("/") + path, json=body)
+        except (httpx.TimeoutException, httpx.NetworkError, httpx.ProxyError) as exc:
+            raise GatewayError(f"Gateway unreachable: {exc.__class__.__name__}", transient=True)
+        try:
+            out = resp.json()
+        except ValueError:
+            raise GatewayError(f"Gateway returned HTTP {resp.status_code} with a non-JSON body", code=resp.status_code, transient=resp.status_code >= 500)
+        if not isinstance(out, dict):
+            raise GatewayError("Gateway returned an unexpected response", transient=True)
+        if str(out.get("code")) != "0":
+            raise GatewayError(str(out.get("msg") or "Gateway error"), code=out.get("code"), transient=resp.status_code >= 500)
+        data = out.get("data") or {}
+        if out.get("sign") and not any(isinstance(v, (dict, list)) for v in data.values()):
+            # nested objects (channelExtInfo) have no documented canonical form, so only flat data can be re-signed
+            expected = self._sig(data)
+            if not hmac.compare_digest(expected, str(out["sign"]).upper()):
+                raise GatewayError("Gateway response signature is invalid (check the merchant key)", transient=True)
+        return data
+
+    @property
+    def _channel(self) -> str:
+        return self.credentials["channel_no"]
+
+    def _result(self, d: dict) -> dict:
+        status = str(d.get("orderState") if d.get("orderState") is not None else "")
+        # compare against orderAmount (what we submitted); payAmount is what the payer actually paid
+        return {"order_id": d.get("mchOrderNo"), "gateway_order_no": d.get("orderNo"), "gateway_status": status,
+                "status": self.map_status("payin", status), "amount": _ar_rupees(d.get("orderAmount") or d.get("payAmount")),
+                "utr": d.get("utr") or None, "raw": d}
+
+    async def get_balance(self) -> dict:
+        # the Balance page was not supplied; a signed query of a reference that cannot exist proves
+        # network reach + signature acceptance, which is what the Test connection button checks
+        try:
+            await self._call("/api/india/order/query", {"mchOrderNo": "CREDENTIALCHECK"})
+        except GatewayError as exc:
+            text = f"{exc.code or ''} {exc.message}".lower()
+            if exc.transient or any(w in text for w in ("sign", "签名", "mch")):
+                raise
+        return {"balances": [], "note": "Credentials accepted by the gateway (balance endpoint not documented)"}
+
+    async def create_payin(self, order_id, amount, currency, notify_url, return_url, customer=None):
+        d = await self._call("/api/india/order/payIn", {
+            "channelNo": self._channel, "mchOrderNo": order_id, "orderAmount": _ar_cents(amount),
+            "notifyUrl": notify_url, "reqTime": str(int(time.time() * 1000))})
+        return {"gateway_order_no": d.get("orderNo"), "gateway_status": str(d.get("orderState") or "1"), "status": "INITIATED",
+                "pay_url": d.get("payLink") or None, "payee_upi": (d.get("channelExtInfo") or {}).get("payeeAddress"), "raw": d}
+
+    async def get_transaction_status(self, order_id):
+        return self._result(await self._call("/api/india/order/query", {"mchOrderNo": order_id}))
+
+    async def create_payout(self, payout_id, amount, currency, beneficiary, notify_url):
+        raise GatewayError("Payouts are not supported by this gateway yet")
+
+    async def get_payout_status(self, payout_id):
+        raise GatewayError("Payouts are not supported by this gateway yet")
+
+    def verify_webhook(self, method, path, headers, payload):
+        sign = payload.get("sign")
+        if not isinstance(sign, str) or not sign:
+            return False, "missing_signature"
+        if payload.get("mchNo") != self.credentials["merchant_no"]:
+            return False, "merchant_mismatch"
+        # the callback carries no timestamp; freshness is bounded by the nonce de-duplication in the handler
+        return (True, "ok") if hmac.compare_digest(self._sig(payload), sign.upper()) else (False, "bad_signature")
+
+    def webhook_nonce(self, headers, payload):
+        return f"{payload.get('mchOrderNo')}:{payload.get('orderState')}:{payload.get('utr')}"
+
+    def process_webhook(self, payload):
+        # the callback's `msg` carries the failure reason on state 3 ("success" on state 2)
+        out = self._result(payload)
+        out["failure_reason"] = payload.get("msg") or None
+        return out
+
+    @staticmethod
+    def map_status(kind: str, gateway_status: str | None) -> str | None:
+        return AR_PAYIN_MAP.get(str(gateway_status or ""))
+
+
 def gw_dec(value):
     from decimal import Decimal
     return Decimal(str(value or "0"))
 
 
 PROVIDERS = {"ylpay": YLPayGateway, "astropay": AstroPayGateway, "silkpay": SilkPayGateway, "inpay": InPayGateway,
-             "tarax": TaraXGateway, "hellopay": HelloPayGateway, "rwpaypro": RWPayProGateway}
+             "tarax": TaraXGateway, "hellopay": HelloPayGateway, "rwpaypro": RWPayProGateway, "arunpay": ArunPayGateway}
 
 GATEWAY_SEED = [
     {"_id": "gateway_1", "slot": 1, "provider": "ylpay", "name": "YLpay", "user_label": "Ypay", "integrated": True,
@@ -1002,6 +1115,15 @@ GATEWAY_SEED.append(
               "the matching public key must be registered with RWPayPro. Server IPs must be whitelisted and callbacks are accepted "
               "only from the listed callback IPs. The API base URL is provided by the account manager."})
 
+GATEWAY_SEED.append(
+    {"_id": "gateway_8", "slot": 8, "provider": "arunpay", "name": "ArunPay", "user_label": "Arpay", "integrated": True,
+     "docs_url": "https://www.showdoc.com.cn/2598853592013333", "default_base_url": "https://pay.arunxx.com",
+     "webhook_path": "/api/webhooks/gateway-8", "payin_methods": ["UPI"], "payout_methods": [],
+     "notes": "Pay-In only (UPI) via the H5 pay link returned by the order. Needs merchant number, merchant secret key "
+              "(MD5 signing, uppercase hex) and the collection channel number (1111 on test). Amounts are sent in paise. "
+              "The server IP must be whitelisted by ArunPay. Callbacks arrive as URL query parameters with an empty body "
+              "and must be answered with 'success'. The payout, balance and UTR pages were not supplied."})
+
 
 def gateway_amount_error(gw: dict, amount) -> str | None:
     lo, hi = gw.get("amount_min"), gw.get("amount_max")
@@ -1019,11 +1141,13 @@ def credentials_of(gw: dict) -> dict | None:
     prefix = f"GATEWAY_{gw.get('slot')}_"
     enc = gw.get("credentials_enc") or {}
     creds = {k: (decrypt(enc[k]) if enc.get(k) else (os.environ.get(prefix + k.upper()) or "")).strip()
-             for k in ("merchant_no", "api_key", "sign_salt", "base_url", "proxy_url", "callback_pub_key")}
+             for k in ("merchant_no", "api_key", "sign_salt", "base_url", "proxy_url", "callback_pub_key", "channel_no")}
     creds["base_url"] = (creds["base_url"] or gw.get("default_base_url") or "").rstrip("/")
     if gw.get("needs_sign_salt") and not creds["sign_salt"]:
         return None
     if gw.get("provider") == "rwpaypro" and not creds["callback_pub_key"]:
+        return None
+    if gw.get("provider") == "arunpay" and not creds["channel_no"]:
         return None
     return creds if creds["merchant_no"] and creds["api_key"] and valid_base_url(creds["base_url"]) else None
 

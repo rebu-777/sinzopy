@@ -1,0 +1,73 @@
+ArunPay — integration reference (India, translated from the vendor's ShowDoc)
+
+Domain: https://pay.arunxx.com          (POST JSON to /api/india/...)
+Test channels: collection channelNo = 1111, payment (payout) channelNo = 2222
+
+Signing (identical for requests and callbacks)
+  1. Take every business parameter (request fields, or every URL query parameter of a callback).
+  2. Drop parameters whose value is null or the empty string. `sign` never participates.
+     New fields added by the gateway later MUST be included automatically — never hard-code a field list.
+  3. Sort by parameter name, ASCII ascending, case-sensitive.
+  4. Join as key=value with "&" -> stringA
+  5. stringSign = stringA + "&key=" + merchant secret key   (the leading & is required)
+  6. sign = uppercase hex MD5(stringSign)
+  Docs example: attach=test&channelNo=1001&mchNo=1710397698&mchOrderNo=OUT0123456789101&
+                notifyUrl=https://notify.com/callback&orderAmount=10000&reqTime=20190723141000
+                + &key=8BC149038F3960ACDE2094626902DF1D  ->  48A206024DED37E2529A970492D838C4
+
+Amounts: integer paise, plain digit strings only (no decimal point). reqTime: 13-digit UTC ms;
+the server rejects a request/clock difference over 3 minutes.
+
+Endpoints
+  POST /api/india/order/payIn          create a collection (pay-in) order
+  POST /api/india/order/query          order status by mchOrderNo
+  POST /api/india/order/upi/query      match an order by payer UPI id
+  (balance, payout, UTR query pages were not supplied)
+
+Create pay-in — request
+  mchNo        String(15) required   merchant number
+  channelNo    String(10) required   collection channel (1111 on test)
+  mchOrderNo   String(50) required   our unique order id
+  orderAmount  Long       required   amount in paise, > 0
+  notifyUrl    String(255) optional  async callback URL (http/https); no callback if omitted
+  attach       String(200) optional  echoed back unchanged
+  reqTime      String(13) required   ms timestamp
+  sign         String(32) required
+
+Create pay-in — response
+  {code, msg, sign, data}
+  data.orderNo       platform order number
+  data.mchOrderNo    our order id
+  data.orderAmount   original amount, paise
+  data.payAmount     amount the payer must pay, paise
+  data.orderState    1 paying, 2 success, 3 failed
+  data.payLink       H5 payment page  <- used as the payment URL
+  data.deepLink      upi:// deep link
+  data.channelExtInfo {payeeName, payeeAddress, amountValue, transactionNote}
+  sign               MD5 over the data fields (omitted when data is empty)
+
+Query — request {mchNo, mchOrderNo, sign}
+Query — data: mchNo, mchOrderNo, orderNo, orderAmount (paise), payAmount (paise),
+                orderState (1 paying / 2 success / 3 failed), utr (optional)
+
+Query UPI — request {mchNo, upi, sign}; data {isMatched: "true"|"false"}
+
+Response envelope: code 0 = success, anything else = failure with `msg` explaining why.
+
+Callback notification
+  POST to the notifyUrl given at order creation.
+  Content-Type application/x-www-form-urlencoded, EMPTY body — every parameter is in the URL query string.
+  Query parameters: mchNo, orderNo, mchOrderNo, orderState (1/2/3), orderAmount (paise),
+                    payAmount (paise), utr, msg (failure reason; "success" on state 2), sign
+  Ack: reply the text `success` or `ok` (case-insensitive). Anything else makes the gateway retry.
+  Example:
+    https://notifyUrl?utr=532254308123&orderAmount=10000&orderNo=O2002019383704076290&payAmount=10000
+    &mchOrderNo=20160427210604000490&sign=496EBDD300E1B3847CC26631828D5EF9&mchNo=1765802220&orderState=2&msg=success
+
+Operational notes
+  - The server's public egress IP must be whitelisted by ArunPay.
+  - Register the callback URL: https://<public host>/api/webhooks/gateway-8
+  - Credentials stored in the admin panel: merchant number, merchant secret key, collection channel number.
+  - No callback IP list was supplied by the vendor; callbacks are accepted from any IP but must carry a
+    valid signature, and each (order, state, utr) combination is processed once.
+  - Test channels 1111 / 2222 are test-only; the live channel numbers will come from ArunPay.

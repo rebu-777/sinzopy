@@ -160,9 +160,14 @@ async def _handle_webhook(slot_id: str, request: Request):
         if not isinstance(payload, dict):
             raise ValueError
     except ValueError:
-        event["result"] = "invalid_json"
-        await db.webhook_events.insert_one(event)
-        return JSONResponse({"code": 40100, "message": "invalid body"}, status_code=400)
+        # some gateways (ArunPay) POST an empty body and put every parameter in the query string
+        payload = dict(request.query_params)
+        if payload:
+            event["raw_body"] = request.url.query[:10000]
+        else:
+            event["result"] = "invalid_json"
+            await db.webhook_events.insert_one(event)
+            return JSONResponse({"code": 40100, "message": "invalid body"}, status_code=400)
     try:
         adapter = adapter_for(gw) if gw else None
     except GatewayNotAvailable:
@@ -253,3 +258,8 @@ async def webhook_gateway_6(request: Request):
 @router.post("/webhooks/gateway-7")
 async def webhook_gateway_7(request: Request):
     return await _handle_webhook("gateway_7", request)
+
+
+@router.post("/webhooks/gateway-8")
+async def webhook_gateway_8(request: Request):
+    return await _handle_webhook("gateway_8", request)
