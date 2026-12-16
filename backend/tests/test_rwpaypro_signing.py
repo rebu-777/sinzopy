@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import dsa  # noqa: E402
 
-from gateways import RWPayProGateway, rw_message, rw_sign, rw_verify  # noqa: E402
+from gateways import GatewayError, RWPayProGateway, _rw_phone, rw_message, rw_sign, rw_verify  # noqa: E402
 
 
 def keypair() -> str:
@@ -90,6 +90,36 @@ def test_webhook_nonce_is_stable_per_event():
     gw = gateway(keypair())
     payload = {"merchant_order_no": "PI1", "status": "2", "noncestr": "abc123"}
     assert gw.webhook_nonce({}, payload) == gw.webhook_nonce({}, payload) == "PI1:2:abc123"
+
+
+def test_phone_is_normalized_and_placeholders_rejected():
+    # RWPayPro answers "phone number format error" (SV-000000) for these, so the adapter refuses them first
+    assert _rw_phone("+91 98765 43210") == "9876543210"
+    assert _rw_phone("9876543210") == "9876543210"
+    for bad in (None, "", "abc", "12345", "9000000000"):
+        try:
+            _rw_phone(bad)
+        except GatewayError:
+            continue
+        raise AssertionError(f"{bad!r} should have been rejected")
+
+
+def test_create_payin_refuses_bad_phone_without_calling_the_gateway():
+    import asyncio
+
+    gw = gateway(keypair())
+
+    async def boom(path, payload):
+        raise AssertionError("the gateway must not be called for an invalid phone")
+
+    gw._call = boom
+    try:
+        asyncio.run(gw.create_payin("PI1", "100", "INR", "https://pay.example.test/cb", None,
+                                    {"name": "Test User", "email": "a@b.co"}))
+    except GatewayError as exc:
+        assert "mobile" in exc.message.lower()
+    else:
+        raise AssertionError("expected GatewayError")
 
 
 if __name__ == "__main__":

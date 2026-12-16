@@ -832,6 +832,15 @@ def _rw_name(value, fallback: str = "Customer") -> str:
     return text if len(text) >= 5 else fallback
 
 
+def _rw_phone(value) -> str:
+    """RWPayPro answers 'phone number format error' for placeholders/short numbers, so refuse before signing."""
+    digits = re.sub(r"\D", "", str(value or ""))
+    digits = digits[-10:] if len(digits) > 10 else digits
+    if not re.fullmatch(r"[6-9]\d{9}", digits) or digits == "9000000000":
+        raise GatewayError("RWPayPro needs a real 10-digit Indian mobile for the payer; add one to the account profile")
+    return digits
+
+
 class RWPayProGateway(PaymentGateway):
     provider = "rwpaypro"
     payout_methods = ["BANK", "UPI"]
@@ -888,7 +897,7 @@ class RWPayProGateway(PaymentGateway):
         c = customer or {}
         email, mobile = InPayGateway._contact(c, notify_url)
         d = await self._call("/open/nax/payin", self._signed(order_id, _rw_amount(amount), "payin", {
-            "email": email, "name": _rw_name(c.get("name")), "phone": mobile,
+            "email": email, "name": _rw_name(c.get("name")), "phone": _rw_phone(mobile),
             "deeplink_switch": "1", "notify_url": notify_url}))
         return {"gateway_order_no": d.get("order_no"), "gateway_status": "0", "status": "INITIATED",
                 "pay_url": d.get("pay_url_H5") or d.get("pay_url"), "raw": d}
@@ -910,6 +919,7 @@ class RWPayProGateway(PaymentGateway):
         return await self._query("payin", order_id)
 
     async def create_payout(self, payout_id, amount, currency, beneficiary, notify_url):
+        # ponytail: payout phone is left unvalidated (no evidence RWPayPro rejects it there); add _rw_phone if it does
         email, mobile = InPayGateway._contact(beneficiary, notify_url)
         upi = beneficiary.get("method") == "UPI"
         d = await self._call("/open/nax/payout", self._signed(payout_id, _rw_amount(amount), "payout", {
@@ -1106,14 +1116,15 @@ GATEWAY_SEED.append(
      "notes": "Pay-In via hosted checkout page. Payouts: BANK (account + IFSC) only. Needs merchant code, 16-character AES key and 32-character sign salt. Amounts must be between 100 and 50,000 INR. The server IP must be whitelisted by HelloPay. Callbacks are encrypted and must carry a valid signature."})
 
 GATEWAY_SEED.append(
-    {"_id": "gateway_7", "slot": 7, "provider": "rwpaypro", "name": "RWPayPro", "user_label": "Rpay", "integrated": True,
+    {"_id": "gateway_7", "slot": 7, "provider": "rwpaypro", "name": "RWPayPro", "user_label": "C-Pay", "integrated": True,
      "docs_url": "https://showdoc.rwpaypro.com/",
      "webhook_path": "/api/webhooks/gateway-7", "payin_methods": ["UPI"], "payout_methods": ["BANK", "UPI"],
      "default_callback_ips": ["3.7.70.140", "43.204.230.170", "3.108.6.58"],
      "notes": "Pay-In via hosted H5 checkout page (UPI). Payouts: BANK (account + IFSC) or UPI ID. "
               "Needs a 1024-bit DSA private key (base64 PKCS8, issued by RWPayPro) for request signing and callback verification; "
               "the matching public key must be registered with RWPayPro. Server IPs must be whitelisted and callbacks are accepted "
-              "only from the listed callback IPs. The API base URL is provided by the account manager."})
+              "only from the listed callback IPs. The API base URL is provided by the account manager. The payer needs a real "
+              "10-digit Indian mobile on their profile: RWPayPro rejects missing/placeholder numbers, so pay-in creation refuses them."})
 
 GATEWAY_SEED.append(
     {"_id": "gateway_8", "slot": 8, "provider": "arunpay", "name": "ArunPay", "user_label": "Arpay", "integrated": True,
