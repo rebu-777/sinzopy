@@ -1116,7 +1116,7 @@ GATEWAY_SEED.append(
      "notes": "Pay-In via hosted checkout page. Payouts: BANK (account + IFSC) only. Needs merchant code, 16-character AES key and 32-character sign salt. Amounts must be between 100 and 50,000 INR. The server IP must be whitelisted by HelloPay. Callbacks are encrypted and must carry a valid signature."})
 
 GATEWAY_SEED.append(
-    {"_id": "gateway_7", "slot": 7, "provider": "rwpaypro", "name": "RWPayPro", "user_label": "C-Pay", "integrated": True,
+    {"_id": "gateway_7", "slot": 7, "provider": "rwpaypro", "name": "RWPayPro", "user_label": "Rpay", "integrated": True,
      "docs_url": "https://showdoc.rwpaypro.com/",
      "webhook_path": "/api/webhooks/gateway-7", "payin_methods": ["UPI"], "payout_methods": ["BANK", "UPI"],
      "default_callback_ips": ["3.7.70.140", "43.204.230.170", "3.108.6.58"],
