@@ -28,7 +28,7 @@ export default function AllTransactions() {
               {list.items.length === 0 && <EmptyRow cols={10} loading={list.loading} />}
               {list.items.map((t) => (
                 <tr key={t.id} className="hover:bg-slate-50" data-testid={`all-row-${t.id}`}>
-                  <Td><span className={`text-[11px] font-bold tracking-wider ${t.type === "PAYIN" ? "text-[#0353a4]" : "text-amber-700"}`}>{t.type === "PAYIN" ? "PAY-IN" : "PAYOUT"}</span></Td>
+                  <Td><span className={`text-[11px] font-bold tracking-wider ${t.type === "PAYIN" ? "text-[#7C3AED]" : "text-amber-700"}`}>{t.type === "PAYIN" ? "PAY-IN" : "PAYOUT"}</span></Td>
                   <Td><Mono>{t.order_id}</Mono></Td>
                   <Td>{t.type === "PAYIN" ? t.username : <span>{t.beneficiary_name} <Mono className="text-slate-400">{t.account_masked}</Mono></span>}</Td>
                   <Td className="font-semibold tnum">{money(t.amount)}</Td>
@@ -37,7 +37,7 @@ export default function AllTransactions() {
                   <Td><Mono>{t.gateway_order_no}</Mono></Td>
                   <Td><Mono>{t.utr}</Mono></Td>
                   <Td className="text-slate-500">{dt(t.created_at)}</Td>
-                  <Td><button onClick={() => setOpen({ id: t.id, kind: t.type === "PAYIN" ? "payin" : "payout" })} className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100 hover:text-[#0353a4]" data-testid={`all-view-${t.id}`}><Eye className="h-4 w-4" /></button></Td>
+                  <Td><button onClick={() => setOpen({ id: t.id, kind: t.type === "PAYIN" ? "payin" : "payout" })} className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100 hover:text-[#7C3AED]" data-testid={`all-view-${t.id}`}><Eye className="h-4 w-4" /></button></Td>
                 </tr>
               ))}
             </tbody>

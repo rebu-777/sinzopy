@@ -40,7 +40,7 @@ function PayDialog({ wr, onClose, onDone }) {
           <div className="space-y-1.5"><Label className="text-xs">Confirm your password</Label><Input type="password" data-testid="wr-pay-password" value={auth.password} onChange={(e) => setAuth({ ...auth, password: e.target.value })} /></div>
           {user?.mfa_enabled && <div className="space-y-1.5"><Label className="text-xs">Authenticator code</Label><Input inputMode="numeric" maxLength={6} data-testid="wr-pay-mfa" value={auth.mfa_code} onChange={(e) => setAuth({ ...auth, mfa_code: e.target.value.replace(/\D/g, "") })} /></div>}
         </div>
-        <DialogFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button onClick={go} disabled={busy || !auth.password || !pg.gwId} className="bg-[#0353a4] hover:bg-[#02366d]" data-testid="wr-pay-confirm">{busy ? "Sending…" : "Confirm & send"}</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button onClick={go} disabled={busy || !auth.password || !pg.gwId} className="bg-[#7C3AED] hover:bg-[#6D28D9]" data-testid="wr-pay-confirm">{busy ? "Sending…" : "Confirm & send"}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -80,7 +80,7 @@ export default function Withdrawals() {
                     <div className="flex gap-2">
                       {w.status === "REQUESTED" && <Button size="sm" variant="outline" onClick={() => act(w, "approve")} data-testid={`wr-approve-${w.reference}`}><Check className="h-3.5 w-3.5 mr-1" />Approve</Button>}
                       {w.status === "REQUESTED" && <Button size="sm" variant="outline" className="text-red-700" onClick={() => act(w, "reject")} data-testid={`wr-reject-${w.reference}`}><X className="h-3.5 w-3.5 mr-1" />Reject</Button>}
-                      {w.status === "APPROVED" && !w.payout_id && <Button size="sm" className="bg-[#0353a4] hover:bg-[#02366d]" onClick={() => setPay(w)} data-testid={`wr-pay-${w.reference}`}><Send className="h-3.5 w-3.5 mr-1" />Send payout</Button>}
+                      {w.status === "APPROVED" && !w.payout_id && <Button size="sm" className="bg-[#7C3AED] hover:bg-[#6D28D9]" onClick={() => setPay(w)} data-testid={`wr-pay-${w.reference}`}><Send className="h-3.5 w-3.5 mr-1" />Send payout</Button>}
                       {["FAILED", "CANCELLED"].includes(w.status) && w.payout_id && <Button size="sm" variant="outline" onClick={() => act(w, "reopen")} data-testid={`wr-reopen-${w.reference}`}>Reopen</Button>}
                     </div>
                   </Td>

@@ -13,7 +13,7 @@ const Row = ({ label, value, mono, copy }) => (
     <span className={`text-right text-sm break-all ${mono ? "font-mono text-[12px]" : "font-medium"}`}>
       {value ?? "—"}
       {copy && value && (
-        <button className="ml-1.5 align-middle text-slate-400 hover:text-[#0353a4]" onClick={() => { navigator.clipboard.writeText(value); toast.success("Copied"); }}>
+        <button className="ml-1.5 align-middle text-slate-400 hover:text-[#7C3AED]" onClick={() => { navigator.clipboard.writeText(value); toast.success("Copied"); }}>
           <Copy className="inline h-3 w-3" />
         </button>
       )}
@@ -25,7 +25,7 @@ const Timeline = ({ history, admin }) => (
   <ol className="relative border-l border-slate-200 ml-2 space-y-4">
     {history.map((h) => (
       <li key={h.id} className="ml-4">
-        <span className="absolute -left-[5px] mt-1.5 h-2.5 w-2.5 rounded-full bg-[#0353a4]" />
+        <span className="absolute -left-[5px] mt-1.5 h-2.5 w-2.5 rounded-full bg-[#7C3AED]" />
         <div className="flex items-center gap-2 flex-wrap">
           <StatusBadge status={h.to_status} testId={`history-${h.to_status.toLowerCase()}`} />
           <span className="text-[11px] uppercase tracking-wider text-slate-400">{h.source.replace(/_/g, " ")}</span>
@@ -100,7 +100,7 @@ export const TxnDetailSheet = ({ kind, id, onClose, admin, onUpdated }) => {
               {admin && t.last_check_error && <Row label="Last gateway error" value={t.last_check_error} />}
             </div>
             <div className="flex gap-2">
-              <Button onClick={check} disabled={checking} className="flex-1 bg-[#0353a4] hover:bg-[#02366d]" data-testid="detail-check-status-button">
+              <Button onClick={check} disabled={checking} className="flex-1 bg-[#7C3AED] hover:bg-[#6D28D9]" data-testid="detail-check-status-button">
                 <RefreshCw className={`h-4 w-4 mr-2 ${checking ? "animate-spin" : ""}`} />{admin ? "Verify status with gateway" : "Check payment status"}
               </Button>
               {kind === "payin" && !admin && t.pay_url && ["INITIATED", "PENDING"].includes(t.status) && (

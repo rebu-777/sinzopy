@@ -70,7 +70,7 @@ export default function Withdraw() {
           {fld("ifsc", "IFSC code", { upper: true, input: { maxLength: 11, placeholder: "ABCD0123456" } })}
           {fld("bank_name", "Bank name")}
           {fld("mobile", "Mobile (optional)")}
-          <div className="sm:col-span-2"><Button type="submit" disabled={busy} className="bg-[#0353a4] hover:bg-[#02366d]" data-testid="withdraw-submit-button">{busy ? "Submitting…" : "Submit request"}</Button></div>
+          <div className="sm:col-span-2"><Button type="submit" disabled={busy} className="bg-[#7C3AED] hover:bg-[#6D28D9]" data-testid="withdraw-submit-button">{busy ? "Submitting…" : "Submit request"}</Button></div>
         </form>
       </Card>
       <h2 className="text-sm font-semibold text-slate-700 mb-3">My withdrawal requests</h2>

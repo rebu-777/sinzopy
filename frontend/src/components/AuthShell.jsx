@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { Fingerprint, Lock, ShieldCheck } from "lucide-react";
+import { MoonMark } from "./MoonMark";
 import "../pages/landing.css";
 
 const TRUST = [
@@ -11,14 +12,16 @@ const TRUST = [
 export const AuthShell = ({ children }) => (
   <div className="lp lp-noise" data-testid="auth-shell">
     <div className="lp-grid" />
-    <div className="lp-glow h-[440px] w-[440px] bg-[#c8ff2e]/15 -left-40 -top-44" />
-    <div className="lp-glow h-[380px] w-[380px] bg-[#ff3d6e]/15 bottom-[-170px] right-[-130px]" />
+    <div className="lp-glow h-[440px] w-[440px] bg-[#7C3AED]/20 -left-40 -top-44" />
+    <div className="lp-glow h-[380px] w-[380px] bg-[#F43F5E]/15 bottom-[-170px] right-[-130px]" />
 
     <div className="auth-wrap">
       <aside className="auth-side">
         <Link to="/" className="lp-display flex items-center gap-3 text-xl tracking-wider" data-testid="auth-brand">
-          <span className="lp-cut grid h-10 w-10 place-items-center bg-[var(--lime)] text-lg text-black">S</span>
-          Sinzopy
+          <span className="lp-cut grid h-10 w-10 place-items-center bg-[var(--lime)] text-white">
+            <MoonMark className="h-6 w-6" />
+          </span>
+          Moongames
         </Link>
         <div className="hidden lg:block">
           <p className="lp-display mt-14 max-w-md text-4xl leading-[1.06] sm:text-5xl">

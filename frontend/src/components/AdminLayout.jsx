@@ -2,6 +2,7 @@ import { useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { ArrowDownLeft, ArrowUpRight, Bot, HandCoins, BarChart3, FileClock, Flame, Gamepad2, LayoutDashboard, ListTree, LogOut, Menu, Network, Settings, ShieldCheck, UserCog, Users, X } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
+import { MoonMark } from "@/components/MoonMark";
 
 const NAV = [
   { group: "Overview", items: [{ to: "/admin", label: "Dashboard", icon: LayoutDashboard, end: true }] },
@@ -26,9 +27,11 @@ const NAV = [
 
 const Brand = () => (
   <div className="flex items-center gap-2.5 px-5 h-16 border-b border-slate-200">
-    <div className="h-8 w-8 rounded-md bg-[#0353a4] grid place-items-center text-white font-bold text-sm">P</div>
+    <div className="h-8 w-8 rounded-md bg-[#7C3AED] grid place-items-center text-white">
+      <MoonMark className="h-5 w-5" />
+    </div>
     <div>
-      <div className="font-bold text-[15px] leading-tight tracking-tight">PayGate</div>
+      <div className="font-bold text-[15px] leading-tight tracking-tight">Moongames</div>
       <div className="text-[10px] uppercase tracking-[0.18em] text-slate-500">Admin Console</div>
     </div>
   </div>
@@ -43,7 +46,7 @@ const SideNav = ({ onNav }) => (
           {g.items.map((it) => (
             <NavLink key={it.to} to={it.to} end={it.end} onClick={onNav}
               data-testid={`nav-${it.to.replace(/\//g, "-").slice(1)}`}
-              className={({ isActive }) => `flex items-center gap-3 rounded-md px-3 py-2 text-[13.5px] font-medium transition-colors duration-150 ${isActive ? "bg-[#e9f2fb] text-[#02366d]" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"}`}>
+              className={({ isActive }) => `flex items-center gap-3 rounded-md px-3 py-2 text-[13.5px] font-medium transition-colors duration-150 ${isActive ? "bg-[#efe9fd] text-[#4c1d95]" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"}`}>
               <it.icon className="h-4 w-4" strokeWidth={1.8} />
               {it.label}
             </NavLink>
@@ -79,7 +82,7 @@ export const AdminLayout = () => {
       <div className="flex-1 lg:pl-60 min-w-0">
         <header className="lg:hidden sticky top-0 z-20 h-14 bg-white border-b border-slate-200 flex items-center px-4 gap-3">
           <button data-testid="mobile-nav-toggle" onClick={() => setOpen(!open)} className="p-1.5 rounded-md hover:bg-slate-100">{open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}</button>
-          <span className="font-bold">PayGate Admin</span>
+          <span className="font-bold">Moongames Admin</span>
         </header>
         <main className="px-4 sm:px-8 py-6 sm:py-8 max-w-[1360px] mx-auto"><Outlet /></main>
       </div>

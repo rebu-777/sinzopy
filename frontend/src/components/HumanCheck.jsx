@@ -26,7 +26,7 @@ export const HumanCheck = ({ onPass }) => {
   return (
     <div className="lp lp-noise grid place-items-center px-5 py-10" data-testid="human-check-page">
       <div className="lp-grid" />
-      <div className="lp-glow h-[360px] w-[360px] bg-[#c8ff2e]/20 -top-32 left-1/4" />
+      <div className="lp-glow h-[360px] w-[360px] bg-[#7C3AED]/20 -top-32 left-1/4" />
       <div className={`lp-card lp-cut relative z-10 w-full max-w-md p-8 lp-rise ${state === "miss" ? "hc-shake" : ""}`}>
         <Link to="/" className="lp-nav-link inline-flex items-center gap-2" data-testid="human-check-back"><ArrowLeft className="h-3.5 w-3.5" />Back</Link>
         <div className="lp-eyebrow mt-8">Security checkpoint</div>

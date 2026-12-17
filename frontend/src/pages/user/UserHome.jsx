@@ -49,7 +49,7 @@ function AmountCard({ config, gateway, onCreated }) {
   return (
     <div className="w-full max-w-[520px] mx-auto bg-white border border-slate-200 rounded-xl p-6 sm:p-10 rise" data-testid={`amount-card-${gateway.id}`}>
       <div className="text-center">
-        <div className="inline-block mb-4 rounded-full bg-[#0353a4]/10 text-[#0353a4] text-xs font-semibold px-3 py-1" data-testid={`gateway-label-${gateway.id}`}>{gateway.name}</div>
+        <div className="inline-block mb-4 rounded-full bg-[#7C3AED]/10 text-[#7C3AED] text-xs font-semibold px-3 py-1" data-testid={`gateway-label-${gateway.id}`}>{gateway.name}</div>
         <div className="text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400">Enter amount</div>
         <div className="mt-3 text-5xl sm:text-6xl font-bold tracking-tight tnum text-slate-900" data-testid={`amount-display-${gateway.id}`}>
           <span className="text-slate-300 mr-1">₹</span>{Number(value || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -57,17 +57,17 @@ function AmountCard({ config, gateway, onCreated }) {
       </div>
       <div className="mt-8 flex items-center gap-3">
         <button type="button" data-testid={`amount-decrement-button-${gateway.id}`} onClick={() => set(num - step)} disabled={num <= 0}
-          className="h-14 w-14 shrink-0 rounded-full border border-slate-200 grid place-items-center text-slate-700 hover:bg-slate-50 hover:border-[#0353a4] active:scale-95 transition-[transform,background-color,border-color] disabled:opacity-40">
+          className="h-14 w-14 shrink-0 rounded-full border border-slate-200 grid place-items-center text-slate-700 hover:bg-slate-50 hover:border-[#7C3AED] active:scale-95 transition-[transform,background-color,border-color] disabled:opacity-40">
           <Minus className="h-5 w-5" />
         </button>
         <div className="relative flex-1">
           <span className="absolute left-4 top-1/2 -translate-y-1/2 text-lg font-semibold text-slate-400">₹</span>
           <input data-testid={`amount-input-${gateway.id}`} inputMode="decimal" value={value} onChange={onType} onFocus={(e) => e.target.select()}
             onBlur={() => setValue(Number(value || 0).toFixed(2))}
-            className={`w-full h-14 rounded-lg border bg-slate-50 pl-9 pr-4 text-center text-xl font-semibold tnum outline-none transition-colors focus:bg-white focus:border-[#0353a4] focus:ring-4 focus:ring-[#0353a4]/10 ${error ? "border-red-300" : "border-slate-200"}`} />
+            className={`w-full h-14 rounded-lg border bg-slate-50 pl-9 pr-4 text-center text-xl font-semibold tnum outline-none transition-colors focus:bg-white focus:border-[#7C3AED] focus:ring-4 focus:ring-[#7C3AED]/10 ${error ? "border-red-300" : "border-slate-200"}`} />
         </div>
         <button type="button" data-testid={`amount-increment-button-${gateway.id}`} onClick={() => set(num + step)} disabled={num >= max}
-          className="h-14 w-14 shrink-0 rounded-full border border-slate-200 grid place-items-center text-slate-700 hover:bg-slate-50 hover:border-[#0353a4] active:scale-95 transition-[transform,background-color,border-color] disabled:opacity-40">
+          className="h-14 w-14 shrink-0 rounded-full border border-slate-200 grid place-items-center text-slate-700 hover:bg-slate-50 hover:border-[#7C3AED] active:scale-95 transition-[transform,background-color,border-color] disabled:opacity-40">
           <Plus className="h-5 w-5" />
         </button>
       </div>
@@ -75,7 +75,7 @@ function AmountCard({ config, gateway, onCreated }) {
         {error ? <span className="text-red-700" data-testid={`amount-error-${gateway.id}`}>{error}</span> : <span className="text-slate-400">Limits: {money(min)} – {money(max)}</span>}
       </div>
       <Button data-testid={`generate-payment-button-${gateway.id}`} onClick={generate} disabled={!valid || busy}
-        className="mt-4 w-full h-14 text-base font-bold tracking-[0.12em] bg-[#0353a4] hover:bg-[#02366d] rounded-lg">
+        className="mt-4 w-full h-14 text-base font-bold tracking-[0.12em] bg-[#7C3AED] hover:bg-[#6D28D9] rounded-lg">
         {busy ? <><Loader2 className="h-5 w-5 mr-2 animate-spin" />CREATING ORDER…</> : "GENERATE PAYMENT"}
       </Button>
       <div className="mt-5 flex items-center justify-center gap-1.5 text-xs text-slate-500">
@@ -132,7 +132,7 @@ export default function UserHome() {
       <div className="max-w-[520px] mx-auto mt-10">
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-sm font-semibold text-slate-700">Recent deposits</h2>
-          <Link to="/app/history" className="text-sm text-[#0353a4] hover:underline flex items-center gap-1" data-testid="view-all-history-link">View all <ArrowRight className="h-3.5 w-3.5" /></Link>
+          <Link to="/app/history" className="text-sm text-[#7C3AED] hover:underline flex items-center gap-1" data-testid="view-all-history-link">View all <ArrowRight className="h-3.5 w-3.5" /></Link>
         </div>
         <div className="bg-white border border-slate-200 rounded-lg divide-y divide-slate-100" data-testid="recent-payments-list">
           {recent.length === 0 && <div className="py-8 text-center text-sm text-slate-500">No payments yet</div>}

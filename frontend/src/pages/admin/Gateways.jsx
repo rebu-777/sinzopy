@@ -48,7 +48,7 @@ function ConfigureDialog({ gw, onClose, onSaved }) {
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose} data-testid="gateway-config-cancel">Cancel</Button>
-          <Button onClick={save} disabled={saving || !form.merchant_no} className="bg-[#0353a4] hover:bg-[#02366d]" data-testid="gateway-config-save">{saving && <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />}Save</Button>
+          <Button onClick={save} disabled={saving || !form.merchant_no} className="bg-[#7C3AED] hover:bg-[#6D28D9]" data-testid="gateway-config-save">{saving && <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />}Save</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -73,14 +73,14 @@ function GatewayCard({ gw, reload, onConfigure }) {
   };
   const bal = test?.balance?.balances?.[0];
   return (
-    <Card className={`p-5 ${gw.is_active ? "ring-2 ring-[#0353a4]/40" : ""}`} data-testid={`gateway-card-${gw.id}`}>
+    <Card className={`p-5 ${gw.is_active ? "ring-2 ring-[#7C3AED]/40" : ""}`} data-testid={`gateway-card-${gw.id}`}>
       <div className="flex items-start justify-between gap-3">
         <div>
           <div className="text-[11px] uppercase tracking-[0.16em] text-slate-400">Gateway {gw.slot}</div>
           <div className="text-lg font-semibold mt-0.5" data-testid={`gateway-name-${gw.id}`}>{gw.name}</div>
         </div>
         <div className="flex items-center gap-2">
-          {gw.is_active && <span className="rounded-full bg-[#0353a4] text-white text-[10px] font-bold tracking-wider px-2.5 py-1" data-testid={`gateway-active-badge-${gw.id}`}>ACTIVE</span>}
+          {gw.is_active && <span className="rounded-full bg-[#7C3AED] text-white text-[10px] font-bold tracking-wider px-2.5 py-1" data-testid={`gateway-active-badge-${gw.id}`}>ACTIVE</span>}
           <Switch checked={!!gw.enabled} disabled={!gw.integrated} onCheckedChange={(v) => patch({ enabled: v })} data-testid={`gateway-enabled-switch-${gw.id}`} />
         </div>
       </div>
@@ -103,7 +103,7 @@ function GatewayCard({ gw, reload, onConfigure }) {
         <div className="mt-3 rounded-md bg-slate-50 border border-slate-200 p-2.5">
           <div className="text-[10px] uppercase tracking-wider text-slate-400 mb-1">Webhook (notify) URL — set automatically on each order</div>
           <div className="flex items-center gap-2"><Mono className="truncate">{webhook}</Mono>
-            <button onClick={() => { navigator.clipboard.writeText(webhook); toast.success("Copied"); }} className="text-slate-400 hover:text-[#0353a4]"><Copy className="h-3.5 w-3.5" /></button></div>
+            <button onClick={() => { navigator.clipboard.writeText(webhook); toast.success("Copied"); }} className="text-slate-400 hover:text-[#7C3AED]"><Copy className="h-3.5 w-3.5" /></button></div>
         </div>
       )}
       {bal && <div className="mt-3 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md p-2.5" data-testid={`gateway-balance-${gw.id}`}>Merchant balance: {money(bal.balance)} · available {money(bal.availableBalance)} · frozen {money(bal.frozenBalance)}</div>}
@@ -135,7 +135,7 @@ export default function Gateways() {
         <div className="text-sm font-semibold mb-3">Default payout gateway</div>
         <RadioGroup value={active?.id || ""} onValueChange={(v) => setPending(gws.find((g) => g.id === v))} className="flex flex-col sm:flex-row gap-3">
           {gws.map((g) => (
-            <label key={g.id} className={`flex items-center gap-3 rounded-lg border px-4 py-3 cursor-pointer transition-colors ${g.is_active ? "border-[#0353a4] bg-[#e9f2fb]" : "border-slate-200 hover:bg-slate-50"} ${!g.integrated ? "opacity-50 cursor-not-allowed" : ""}`}>
+            <label key={g.id} className={`flex items-center gap-3 rounded-lg border px-4 py-3 cursor-pointer transition-colors ${g.is_active ? "border-[#7C3AED] bg-[#efe9fd]" : "border-slate-200 hover:bg-slate-50"} ${!g.integrated ? "opacity-50 cursor-not-allowed" : ""}`}>
               <RadioGroupItem value={g.id} disabled={!g.integrated} data-testid={`active-gateway-radio-${g.id}`} />
               <div><div className="font-medium text-sm">{g.name}</div><div className="text-xs text-slate-500">{g.integrated ? (g.enabled ? "Enabled" : "Disabled") : "Not integrated"}</div></div>
             </label>
@@ -157,7 +157,7 @@ export default function Gateways() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel data-testid="switch-gateway-cancel">Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={switchTo} className="bg-[#0353a4] hover:bg-[#02366d]" data-testid="switch-gateway-confirm">Switch gateway</AlertDialogAction>
+            <AlertDialogAction onClick={switchTo} className="bg-[#7C3AED] hover:bg-[#6D28D9]" data-testid="switch-gateway-confirm">Switch gateway</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

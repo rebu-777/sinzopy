@@ -27,7 +27,7 @@ export default function Play() {
 
   return (
     <div className="lp lp-noise" data-testid="play-console">
-      <div className="lp-glow h-[420px] w-[420px] bg-[#c8ff2e]/15 -top-40 -left-32" />
+      <div className="lp-glow h-[420px] w-[420px] bg-[#7C3AED]/15 -top-40 -left-32" />
       <GamingHeader nav={[["#studios", "Studios"], ["#lobby", "Lobby"]]}>
         {balance !== null && <span className="flex items-center gap-2 rounded-full border border-[var(--line)] px-4 py-2 text-sm font-semibold text-[var(--lime)]" data-testid="play-balance"><Wallet className="h-4 w-4" />₹{balance}</span>}
         <span className="hidden items-center gap-2 text-xs uppercase tracking-widest text-[var(--mute)] sm:flex" data-testid="play-username">

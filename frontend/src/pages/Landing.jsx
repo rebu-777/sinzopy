@@ -21,8 +21,8 @@ export default function Landing() {
 
   return (
     <div className="lp lp-noise" data-testid="landing-page">
-      <div className="lp-glow h-[420px] w-[420px] bg-[#c8ff2e]/15 -top-40 -left-32" />
-      <div className="lp-glow h-[380px] w-[380px] bg-[#ff3d6e]/15 top-[520px] right-[-140px]" />
+      <div className="lp-glow h-[420px] w-[420px] bg-[#7C3AED]/20 -top-40 -left-32" />
+      <div className="lp-glow h-[380px] w-[380px] bg-[#F43F5E]/15 top-[520px] right-[-140px]" />
       <GamingHeader nav={NAV}>
         <Link to="/signup" className="lp-btn lp-btn-ghost !h-11 !px-5 !hidden sm:!inline-flex" data-testid="landing-signup-button">Sign up</Link>
         <Link to="/login" className="lp-btn !h-11 !px-6" data-testid="landing-login-button">Login</Link>

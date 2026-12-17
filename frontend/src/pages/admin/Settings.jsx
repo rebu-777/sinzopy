@@ -42,7 +42,7 @@ function GameApiCard() {
         {fld("player_prefix", "Player account prefix", "given by the game provider, e.g. h388d8")}
       </div>
       <div className="flex gap-3">
-        <Button onClick={save} disabled={busy} className="bg-[#0353a4] hover:bg-[#02366d]" data-testid="gameapi-save">{busy ? "Saving…" : "Save"}</Button>
+        <Button onClick={save} disabled={busy} className="bg-[#7C3AED] hover:bg-[#6D28D9]" data-testid="gameapi-save">{busy ? "Saving…" : "Save"}</Button>
         <Button variant="outline" onClick={test} disabled={!c.configured} data-testid="gameapi-test">Test connection</Button>
       </div>
     </Card>
@@ -79,7 +79,7 @@ export default function SettingsPage() {
           <Input data-testid="settings-public_base_url" placeholder="Auto-detected from the request when empty — e.g. https://pay.yourdomain.com" value={s.public_base_url} onChange={(e) => setS({ ...s, public_base_url: e.target.value })} />
           <p className="text-xs text-slate-500">Set this to your production HTTPS domain after deployment so webhooks reach the right server.</p>
         </div>
-        <Button onClick={save} disabled={busy} className="bg-[#0353a4] hover:bg-[#02366d]" data-testid="settings-save-button">{busy ? "Saving…" : "Save settings"}</Button>
+        <Button onClick={save} disabled={busy} className="bg-[#7C3AED] hover:bg-[#6D28D9]" data-testid="settings-save-button">{busy ? "Saving…" : "Save settings"}</Button>
       </Card>
       <GameApiCard />
     </div>

@@ -39,7 +39,7 @@ export default function Login() {
         <div className="auth-badge">{mfa ? <KeyRound className="h-3 w-3" /> : <Lock className="h-3 w-3" />}{mfa ? "Step 2 of 2" : "Secure sign-in"}</div>
         <h2 className="lp-display text-3xl leading-tight">{mfa ? "Verify it's you" : <>Welcome <span className="text-[var(--lime)]">back</span></>}</h2>
         <p className="mt-2 text-sm leading-relaxed text-[var(--mute)]">
-          {mfa ? "Enter the 6-digit code from your authenticator app." : "Sign in to your Sinzopy account to keep playing."}
+          {mfa ? "Enter the 6-digit code from your authenticator app." : "Sign in to your Moongames account to keep playing."}
         </p>
 
         {!mfa ? (

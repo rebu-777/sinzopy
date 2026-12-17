@@ -41,7 +41,7 @@ export default function PayIns() {
                   <Td><Mono>{t.gateway_order_no}</Mono></Td>
                   <Td className="text-slate-500">{dt(t.created_at)}</Td>
                   <Td className="text-slate-500">{dt(t.updated_at)}</Td>
-                  <Td><button onClick={() => setOpen(t.id)} className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100 hover:text-[#0353a4]" data-testid={`payin-view-${t.id}`}><Eye className="h-4 w-4" /></button></Td>
+                  <Td><button onClick={() => setOpen(t.id)} className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100 hover:text-[#7C3AED]" data-testid={`payin-view-${t.id}`}><Eye className="h-4 w-4" /></button></Td>
                 </tr>
               ))}
             </tbody>

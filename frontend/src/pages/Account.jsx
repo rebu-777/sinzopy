@@ -33,7 +33,7 @@ function ChangePassword({ onDone }) {
         </div>
       ))}
       <p className="text-xs text-slate-500">Minimum 8 characters, with letters and numbers.</p>
-      <Button type="submit" disabled={busy} className="bg-[#0353a4] hover:bg-[#02366d]" data-testid="cp-submit-button">{busy ? "Saving…" : "Change password"}</Button>
+      <Button type="submit" disabled={busy} className="bg-[#7C3AED] hover:bg-[#6D28D9]" data-testid="cp-submit-button">{busy ? "Saving…" : "Change password"}</Button>
     </form>
   );
 }
@@ -65,14 +65,14 @@ function MfaPanel() {
   return (
     <div className="space-y-4" data-testid="mfa-panel">
       <p className="text-sm text-slate-600">Protect the admin account with an authenticator app (Google Authenticator, Authy, 1Password). Once on, sign-in and payouts require a code.</p>
-      {!setup ? <Button onClick={start} className="bg-[#0353a4] hover:bg-[#02366d]" data-testid="mfa-setup-button">Set up MFA</Button> : (
+      {!setup ? <Button onClick={start} className="bg-[#7C3AED] hover:bg-[#6D28D9]" data-testid="mfa-setup-button">Set up MFA</Button> : (
         <div className="flex flex-col sm:flex-row gap-5 items-start">
           <img src={setup.qr} alt="MFA QR code" className="h-40 w-40 border border-slate-200 rounded-md" data-testid="mfa-qr" />
           <div className="space-y-3 flex-1">
             <div className="text-xs text-slate-500">Can't scan? Enter this key:</div>
             <code className="block text-xs bg-slate-100 rounded px-2 py-1.5 break-all" data-testid="mfa-secret">{setup.secret}</code>
             <Input placeholder="Enter 6-digit code" value={code} onChange={(e) => setCode(e.target.value)} data-testid="mfa-enable-code" />
-            <Button onClick={enable} className="bg-[#0353a4] hover:bg-[#02366d]" data-testid="mfa-enable-button">Verify & enable</Button>
+            <Button onClick={enable} className="bg-[#7C3AED] hover:bg-[#6D28D9]" data-testid="mfa-enable-button">Verify & enable</Button>
           </div>
         </div>
       )}

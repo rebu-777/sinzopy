@@ -83,7 +83,7 @@ export default function Bot() {
   const ready = gateways.filter((g) => g.integrated && g.enabled && g.payin_enabled && g.configured);
   const gwName = Object.fromEntries(gateways.map((g) => [g.id, g.name]));
   const [testChat, setTestChat] = useState("");
-  const [testMsg, setTestMsg] = useState("PayGate bot test message");
+  const [testMsg, setTestMsg] = useState("Moongames bot test message");
   const [testing, setTesting] = useState(false);
   const [tokenDraft, setTokenDraft] = useState("");
 
@@ -138,7 +138,7 @@ export default function Bot() {
 
   return (
     <div>
-      <PageHeader title="Telegram Bot" subtitle="Control the PayGate Telegram bot and review what it did.">
+      <PageHeader title="Telegram Bot" subtitle="Control the Moongames Telegram bot and review what it did.">
         <OnlineBadge online={!!cfg.bot_online} />
       </PageHeader>
 
@@ -250,7 +250,7 @@ export default function Bot() {
             <Input data-testid="bot-test-chat" value={testChat} onChange={(e) => setTestChat(e.target.value)} placeholder="-1001234567890" className="h-[38px]" /></div>
           <div className="space-y-1.5"><Label className="text-xs">Message</Label>
             <Input data-testid="bot-test-message" value={testMsg} onChange={(e) => setTestMsg(e.target.value)} className="h-[38px]" /></div>
-          <Button className="h-[38px] bg-[#0353a4] hover:bg-[#02366d]" disabled={testing || !testChat || !testMsg} onClick={sendTest} data-testid="bot-test-send">
+          <Button className="h-[38px] bg-[#7C3AED] hover:bg-[#6D28D9]" disabled={testing || !testChat || !testMsg} onClick={sendTest} data-testid="bot-test-send">
             <Send className="h-4 w-4 mr-2" />{testing ? "Sending…" : "Send"}
           </Button>
         </div>
@@ -286,7 +286,7 @@ export default function Bot() {
                   <Td className="tnum font-semibold">{l.amount ? `₹${l.amount}` : "—"}</Td>
                   <Td>{gwName[l.gateway_id] || l.gateway_id || "—"}</Td>
                   <Td><span className={`rounded px-2 py-0.5 text-[11px] font-semibold ${l.result === "SUCCESS" || l.result === "CREATED" ? "bg-emerald-50 text-emerald-800" : l.result === "REJECTED" ? "bg-amber-50 text-amber-800" : "bg-red-50 text-red-800"}`}>{l.result}</span></Td>
-                  <Td>{l.order_id ? (l.txn_id ? <Link to="/admin/transactions" className="text-[#0353a4] hover:underline"><Mono>{l.order_id}</Mono></Link> : <Mono>{l.order_id}</Mono>) : "—"}</Td>
+                  <Td>{l.order_id ? (l.txn_id ? <Link to="/admin/transactions" className="text-[#7C3AED] hover:underline"><Mono>{l.order_id}</Mono></Link> : <Mono>{l.order_id}</Mono>) : "—"}</Td>
                   <Td className="max-w-[280px] whitespace-normal text-xs text-slate-600">{l.error || "—"}</Td>
                 </tr>
               ))}

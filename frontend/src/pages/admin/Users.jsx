@@ -64,7 +64,7 @@ function UserDialog({ mode, user, onClose, onSaved }) {
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button onClick={save} disabled={busy} className="bg-[#0353a4] hover:bg-[#02366d]" data-testid="user-form-save">{busy ? "Saving…" : "Save"}</Button>
+          <Button onClick={save} disabled={busy} className="bg-[#7C3AED] hover:bg-[#6D28D9]" data-testid="user-form-save">{busy ? "Saving…" : "Save"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -82,7 +82,7 @@ function ResetDialog({ user, onClose }) {
         <DialogHeader><DialogTitle>Reset password for {user?.username}</DialogTitle>
           <DialogDescription>Verify the user's identity before resetting. All their sessions will be signed out.</DialogDescription></DialogHeader>
         <Input data-testid="reset-password-input" placeholder="New temporary password" value={pw} onChange={(e) => setPw(e.target.value)} />
-        <DialogFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button onClick={save} disabled={pw.length < 8} className="bg-[#0353a4] hover:bg-[#02366d]" data-testid="reset-password-save">Reset password</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button onClick={save} disabled={pw.length < 8} className="bg-[#7C3AED] hover:bg-[#6D28D9]" data-testid="reset-password-save">Reset password</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -159,12 +159,12 @@ export default function Users() {
   return (
     <div>
       <PageHeader title="User Management" subtitle="Approve new sign-ups here. Admin-created accounts work without approval.">
-        <Button onClick={() => setDlg({ mode: "create", user: null })} className="bg-[#0353a4] hover:bg-[#02366d]" data-testid="create-user-button"><Plus className="h-4 w-4 mr-1.5" />Create user</Button>
+        <Button onClick={() => setDlg({ mode: "create", user: null })} className="bg-[#7C3AED] hover:bg-[#6D28D9]" data-testid="create-user-button"><Plus className="h-4 w-4 mr-1.5" />Create user</Button>
       </PageHeader>
       {counts && (
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 mb-4" data-testid="user-counts">
           {[["Total", counts.total, "all"], ["Approved", counts.approved, "APPROVED"], ["Pending", counts.pending, "PENDING_APPROVAL"], ["Rejected", counts.rejected, "REJECTED"], ["Suspended", counts.suspended, "SUSPENDED"]].map(([l, n, k]) => (
-            <button key={l} onClick={() => setApproval(k)} data-testid={`count-${l.toLowerCase()}`} className={`rounded-lg border bg-white p-3 text-left transition-colors hover:border-[#0353a4] ${approval === k ? "border-[#0353a4]" : "border-slate-200"}`}>
+            <button key={l} onClick={() => setApproval(k)} data-testid={`count-${l.toLowerCase()}`} className={`rounded-lg border bg-white p-3 text-left transition-colors hover:border-[#7C3AED] ${approval === k ? "border-[#7C3AED]" : "border-slate-200"}`}>
               <div className="text-[11px] text-slate-500">{l}</div><div className="text-xl font-semibold tnum">{n}</div>
             </button>
           ))}

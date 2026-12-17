@@ -127,7 +127,7 @@ function PayoutForm({ onDone }) {
           <Field label="Remarks"><Input data-testid="payout-remarks-input" value={f.remarks} onChange={(e) => set("remarks", e.target.value)} maxLength={200} /></Field>
           <Field label="Reference"><Input data-testid="payout-reference-input" value={f.reference} onChange={(e) => set("reference", e.target.value)} maxLength={100} /></Field>
         </div>
-        <Button onClick={review} disabled={!pg.gwId} className="w-full h-11 bg-[#0353a4] hover:bg-[#02366d] font-semibold" data-testid="payout-review-button"><Send className="h-4 w-4 mr-2" />Review payout</Button>
+        <Button onClick={review} disabled={!pg.gwId} className="w-full h-11 bg-[#7C3AED] hover:bg-[#6D28D9] font-semibold" data-testid="payout-review-button"><Send className="h-4 w-4 mr-2" />Review payout</Button>
       </div>
       <Dialog open={confirm} onOpenChange={(o) => !busy && setConfirm(o)}>
         <DialogContent data-testid="payout-confirm-dialog">
@@ -150,7 +150,7 @@ function PayoutForm({ onDone }) {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirm(false)} disabled={busy} data-testid="payout-cancel-button">Cancel</Button>
-            <Button onClick={submit} disabled={busy || !auth.password} className="bg-[#0353a4] hover:bg-[#02366d]" data-testid="payout-submit-button">
+            <Button onClick={submit} disabled={busy || !auth.password} className="bg-[#7C3AED] hover:bg-[#6D28D9]" data-testid="payout-submit-button">
               {busy ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}Confirm & send
             </Button>
           </DialogFooter>
@@ -187,7 +187,7 @@ export default function Payouts() {
                     <Td><StatusBadge status={t.status} /></Td>
                     <Td><Mono>{t.utr}</Mono></Td>
                     <Td className="text-slate-500">{dt(t.created_at)}</Td>
-                    <Td><button onClick={() => setOpen(t.id)} className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100 hover:text-[#0353a4]" data-testid={`payout-view-${t.id}`}><Eye className="h-4 w-4" /></button></Td>
+                    <Td><button onClick={() => setOpen(t.id)} className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100 hover:text-[#7C3AED]" data-testid={`payout-view-${t.id}`}><Eye className="h-4 w-4" /></button></Td>
                   </tr>
                 ))}
               </tbody>

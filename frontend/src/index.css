@@ -19,34 +19,34 @@ code, .font-mono {
 
 .tnum { font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
 
-::selection { background: #0353a4; color: #fff; }
+::selection { background: #7c3aed; color: #fff; }
 
 @layer base {
     :root {
-        --background: 210 40% 98%;
-        --foreground: 222 47% 11%;
+        --background: 220 33% 98%;
+        --foreground: 232 40% 12%;
         --card: 0 0% 100%;
-        --card-foreground: 222 47% 11%;
+        --card-foreground: 232 40% 12%;
         --popover: 0 0% 100%;
-        --popover-foreground: 222 47% 11%;
-        --primary: 210 96% 33%;
+        --popover-foreground: 232 40% 12%;
+        --primary: 262 83% 58%;
         --primary-foreground: 0 0% 100%;
-        --secondary: 210 40% 96%;
-        --secondary-foreground: 222 47% 11%;
-        --muted: 210 40% 96%;
-        --muted-foreground: 215 19% 35%;
-        --accent: 210 67% 95%;
-        --accent-foreground: 211 96% 22%;
+        --secondary: 245 30% 96%;
+        --secondary-foreground: 232 40% 12%;
+        --muted: 245 30% 96%;
+        --muted-foreground: 230 15% 38%;
+        --accent: 250 70% 95%;
+        --accent-foreground: 262 60% 30%;
         --destructive: 0 74% 42%;
         --destructive-foreground: 0 0% 100%;
-        --border: 214 32% 91%;
-        --input: 214 32% 91%;
-        --ring: 210 96% 33%;
-        --chart-1: 210 96% 33%;
-        --chart-2: 175 84% 32%;
-        --chart-3: 32 95% 44%;
-        --chart-4: 262 83% 58%;
-        --chart-5: 0 74% 42%;
+        --border: 240 20% 90%;
+        --input: 240 20% 90%;
+        --ring: 262 83% 58%;
+        --chart-1: 262 83% 58%;
+        --chart-2: 190 80% 40%;
+        --chart-3: 349 89% 60%;
+        --chart-4: 280 70% 50%;
+        --chart-5: 32 95% 44%;
         --radius: 0.5rem;
     }
 }
@@ -67,7 +67,7 @@ code, .font-mono {
 .rise { animation: rise .45s cubic-bezier(.2,.7,.2,1) both; }
 
 .grid-bg {
-    background-image: linear-gradient(rgba(3,83,164,.06) 1px, transparent 1px), linear-gradient(90deg, rgba(3,83,164,.06) 1px, transparent 1px);
+    background-image: linear-gradient(rgba(124,58,237,.06) 1px, transparent 1px), linear-gradient(90deg, rgba(124,58,237,.06) 1px, transparent 1px);
     background-size: 28px 28px;
 }
 

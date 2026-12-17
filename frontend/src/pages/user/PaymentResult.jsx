@@ -57,7 +57,7 @@ export default function PaymentResult() {
   }, [done, left, navigate]);
 
   const Icon = s === "SUCCESS" ? CheckCircle2 : FINAL.includes(s) ? XCircle : s ? Clock : Loader2;
-  const color = s === "SUCCESS" ? "text-emerald-600" : FINAL.includes(s) ? "text-red-600" : "text-[#0353a4]";
+  const color = s === "SUCCESS" ? "text-emerald-600" : FINAL.includes(s) ? "text-red-600" : "text-[#7C3AED]";
   const title = s === "SUCCESS" ? "Payment verified" : FINAL.includes(s) ? `Payment ${s.toLowerCase()}` : "Verifying your payment…";
 
   return (
@@ -83,7 +83,7 @@ export default function PaymentResult() {
       {done && <p className="text-xs text-slate-500 mt-4" data-testid="payment-result-redirect-note">Returning to home in {left}s…</p>}
       <div className="mt-6 flex gap-2 justify-center">
         <Button asChild variant="outline"><Link to="/app/history" data-testid="result-history-link">View history</Link></Button>
-        <Button asChild className="bg-[#0353a4] hover:bg-[#02366d]"><Link to="/app" data-testid="result-new-payment-link">New payment</Link></Button>
+        <Button asChild className="bg-[#7C3AED] hover:bg-[#6D28D9]"><Link to="/app" data-testid="result-new-payment-link">New payment</Link></Button>
       </div>
     </div>
   );

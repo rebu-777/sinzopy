@@ -17,7 +17,7 @@ export default function Games() {
 
   return (
     <div className="lp lp-noise" data-testid="games-page">
-      <div className="lp-glow h-[420px] w-[420px] bg-[#c8ff2e]/12 -top-40 -left-32" />
+      <div className="lp-glow h-[420px] w-[420px] bg-[#7C3AED]/12 -top-40 -left-32" />
       <GamingHeader nav={[["/", "Home"], ["/games", "Games"]]}>
         {user ? <Link to={homeFor(user.role)} className="lp-btn !h-11 !px-6" data-testid="games-account-button">My account</Link> : (
           <>
