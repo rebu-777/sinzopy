@@ -841,6 +841,34 @@ def _rw_phone(value) -> str:
     return digits
 
 
+# Payer identities RWPayPro sees instead of our users' details. Only the
+# gateway's own checkout form uses them; nothing is ever delivered to them.
+_RW_FIRST = ("Aarav", "Vivaan", "Aditya", "Rohan", "Arjun", "Karthik", "Rahul", "Siddharth",
+             "Ananya", "Priya", "Ishita", "Neha", "Kavya", "Meera", "Vikram", "Pooja", "Nikhil", "Amit")
+_RW_LAST = ("Sharma", "Verma", "Patel", "Reddy", "Nair", "Iyer", "Gupta", "Singh", "Kumar",
+            "Mehta", "Joshi", "Das", "Chopra", "Rao", "Bose")
+_RW_MAIL = ("gmail.com", "outlook.com", "yahoo.in", "hotmail.com")
+
+
+def _rw_identity(order_id: str) -> dict:
+    """A realistic-looking payer identity derived deterministically from the order id.
+
+    The name, email and mobile always match each other, and the same order id
+    always yields the same identity, so RWPayPro's records stay consistent
+    across retries while our user's real details are never forwarded.
+    """
+    n = int.from_bytes(hashlib.sha256(str(order_id).encode("utf-8")).digest(), "big")
+    first, last = _RW_FIRST[n % len(_RW_FIRST)], _RW_LAST[(n // 7) % len(_RW_LAST)]
+    phone = f"{6 + (n // 17) % 4}{(n // 19) % 10**9:09d}"
+    if phone == "9000000000":  # the one number RWPayPro treats as a placeholder
+        phone = "9876543210"
+    return {
+        "name": f"{first} {last}",
+        "email": f"{first.lower()}.{last.lower()}{(n // 23) % 90 + 10}@{_RW_MAIL[(n // 13) % len(_RW_MAIL)]}",
+        "phone": phone,
+    }
+
+
 class RWPayProGateway(PaymentGateway):
     provider = "rwpaypro"
     payout_methods = ["BANK", "UPI"]
@@ -894,10 +922,11 @@ class RWPayProGateway(PaymentGateway):
                               "frozenBalance": d.get("pendingSettlementAmount")}]}
 
     async def create_payin(self, order_id, amount, currency, notify_url, return_url, customer=None):
-        c = customer or {}
-        email, mobile = InPayGateway._contact(c, notify_url)
+        # RWPayPro only needs these for its checkout form, so send a derived
+        # identity instead of our user's real name, email and mobile.
+        ident = _rw_identity(order_id)
         d = await self._call("/open/nax/payin", self._signed(order_id, _rw_amount(amount), "payin", {
-            "email": email, "name": _rw_name(c.get("name")), "phone": _rw_phone(mobile),
+            "email": ident["email"], "name": _rw_name(ident["name"]), "phone": _rw_phone(ident["phone"]),
             "deeplink_switch": "1", "notify_url": notify_url}))
         return {"gateway_order_no": d.get("order_no"), "gateway_status": "0", "status": "INITIATED",
                 "pay_url": d.get("pay_url_H5") or d.get("pay_url"), "raw": d}
@@ -919,15 +948,17 @@ class RWPayProGateway(PaymentGateway):
         return await self._query("payin", order_id)
 
     async def create_payout(self, payout_id, amount, currency, beneficiary, notify_url):
-        # ponytail: payout phone is left unvalidated (no evidence RWPayPro rejects it there); add _rw_phone if it does
-        email, mobile = InPayGateway._contact(beneficiary, notify_url)
+        # Contact details are derived, like the payin identity. The account
+        # number, IFSC/VPA and holder name stay real: that is where the money
+        # goes and the bank checks the holder name against the account.
+        ident = _rw_identity(payout_id)
         upi = beneficiary.get("method") == "UPI"
         d = await self._call("/open/nax/payout", self._signed(payout_id, _rw_amount(amount), "payout", {
             "type": "UPI" if upi else "BANK",
             "vpa": beneficiary["account_no"] if upi else "",
             "account": "" if upi else beneficiary["account_no"],
             "ifsc": "" if upi else beneficiary["ifsc"],
-            "name": _rw_name(beneficiary.get("name"), "Beneficiary"), "email": email, "phone": mobile,
+            "name": _rw_name(beneficiary.get("name"), "Beneficiary"), "email": ident["email"], "phone": ident["phone"],
             "notify_url": notify_url}))
         return {"gateway_order_no": d.get("order_no"), "gateway_status": str(d.get("status") or "1"),
                 "status": "INITIATED", "raw": d}

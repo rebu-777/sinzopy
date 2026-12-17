@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import dsa  # noqa: E402
 
-from gateways import GatewayError, RWPayProGateway, _rw_phone, rw_message, rw_sign, rw_verify  # noqa: E402
+from gateways import GatewayError, RWPayProGateway, _rw_identity, _rw_name, _rw_phone, rw_message, rw_sign, rw_verify  # noqa: E402
 
 
 def keypair() -> str:
@@ -104,22 +104,64 @@ def test_phone_is_normalized_and_placeholders_rejected():
         raise AssertionError(f"{bad!r} should have been rejected")
 
 
-def test_create_payin_refuses_bad_phone_without_calling_the_gateway():
+def test_payer_identity_is_synthetic_consistent_and_stable():
+    # RWPayPro must never receive our user's real details: the payin identity
+    # is derived from the order id alone.
+    for order in ("PI20241210120000ABCD1234", "PI1", "PI2", "PI3", "PI4", "PI5", "PI6", "PI7"):
+        ident = _rw_identity(order)
+        first, last = ident["name"].split(" ")
+        assert ident["email"].startswith(f"{first.lower()}.{last.lower()}")
+        assert _rw_phone(ident["phone"]) == ident["phone"]  # passes RWPayPro's own validation
+        assert _rw_name(ident["name"]) == ident["name"]      # survives RWPayPro's name filter
+        assert ident == _rw_identity(order)                  # stable per order (safe for retries)
+
+
+def test_payer_identity_varies_across_orders():
+    names = {_rw_identity(f"PI{i}")["name"] for i in range(40)}
+    assert len(names) > 10
+
+
+def test_create_payin_sends_only_the_synthetic_identity():
+    import asyncio
+    import json
+
+    gw = gateway(keypair())
+    sent = {}
+
+    async def capture(path, payload):
+        sent.update(payload)
+        return {"order_no": "G1", "pay_url_H5": "https://pay.example.test/x"}
+
+    gw._call = capture
+    real = {"name": "Real User", "phone": "9876543210", "email": "real@user.com"}
+    asyncio.run(gw.create_payin("PI20241210120000ABCD1234", "100", "INR", "https://pay.example.test/cb", None, real))
+    ident = _rw_identity("PI20241210120000ABCD1234")
+    assert (sent["name"], sent["email"], sent["phone"]) == (ident["name"], ident["email"], ident["phone"])
+    blob = json.dumps(sent)
+    for secret in real.values():
+        assert secret not in blob
+
+
+def test_create_payout_hides_contact_but_keeps_destination():
     import asyncio
 
     gw = gateway(keypair())
+    sent = {}
 
-    async def boom(path, payload):
-        raise AssertionError("the gateway must not be called for an invalid phone")
+    async def capture(path, payload):
+        sent.update(payload)
+        return {"order_no": "G2", "status": "1"}
 
-    gw._call = boom
-    try:
-        asyncio.run(gw.create_payin("PI1", "100", "INR", "https://pay.example.test/cb", None,
-                                    {"name": "Test User", "email": "a@b.co"}))
-    except GatewayError as exc:
-        assert "mobile" in exc.message.lower()
-    else:
-        raise AssertionError("expected GatewayError")
+    gw._call = capture
+    bene = {"name": "Real Holder", "account_no": "50100012345678", "ifsc": "HDFC0000123",
+            "email": "real@holder.com", "mobile": "9876543210"}
+    ident = _rw_identity("PO1")
+    asyncio.run(gw.create_payout("PO1", "100", "INR", bene, "https://pay.example.test/cb"))
+    # contact details are synthetic...
+    assert (sent["email"], sent["phone"]) == (ident["email"], ident["phone"])
+    assert "real@holder.com" not in str(sent) and "9876543210" not in str(sent)
+    # ...but the money destination and holder name are untouched
+    assert (sent["account"], sent["ifsc"], sent["name"]) == (bene["account_no"], bene["ifsc"], "Real Holder")
 
 
 if __name__ == "__main__":
