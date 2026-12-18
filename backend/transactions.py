@@ -105,7 +105,7 @@ async def apply_gateway_result(kind: str, txn: dict, result: dict, source: str) 
     coll = db[COLL[kind]]
     new_status = result.get("status")
     extra = {"gateway_status": result.get("gateway_status"), "updated_at": now(), "last_checked_at": now()}
-    for key in ("gateway_order_no", "utr", "pay_url"):
+    for key in ("gateway_order_no", "utr", "pay_url", "payee_upi"):
         if result.get(key) and not txn.get(key):
             extra[key] = result[key]
     if result.get("utr"):

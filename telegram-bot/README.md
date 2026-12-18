@@ -30,7 +30,7 @@ cp .env.example .env   # fill in the values
 
 | Variable | Meaning |
 |---|---|
-| `BOT_TOKEN` | Telegram bot token from @BotFather |
+| `BOT_TOKEN` | Telegram bot token from @BotFather. Optional: a valid token saved in Admin -> Telegram Bot (or the backend's `TELEGRAM_BOT_TOKEN`) takes precedence; the running bot also switches over within one poll when the panel token changes |
 | `PAYGATE_BASE_URL` | Backend origin, e.g. `https://pay.yourdomain.com` |
 | `BOT_API_KEY` | Same value as the backend's `BOT_API_KEY` |
 | `BOT_USERNAME` / `BOT_PASSWORD` | PayGate bot account credentials |

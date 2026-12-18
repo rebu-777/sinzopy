@@ -348,6 +348,9 @@ async def bot_config_feed(_: bool = Depends(require_bot_key)):
     s = await get_settings()
     b = _bot_block(s)
     return {"enabled": b["bot_enabled"], "active_gateway_id": b["bot_active_gateway_id"],
+            # The bot prefers this token (Admin -> Telegram Bot, else TELEGRAM_BOT_TOKEN)
+            # over its own BOT_TOKEN env, so the panel can rotate it without touching files.
+            "telegram_token": _telegram_token(s),
             "default_gateway_id": b["bot_default_gateway_id"], "allowed_user_ids": b["bot_allowed_user_ids"],
             "allowed_chat_ids": b["bot_allowed_chat_ids"], "poll_seconds": b["bot_poll_seconds"],
             "order_template": b["bot_msg_order_template"],

@@ -176,7 +176,7 @@ export default function Bot() {
           </div>
           <p className="text-xs text-slate-500" data-testid="bot-token-status">
             {cfg.bot_telegram_token_set
-              ? "A token is configured (stored encrypted in settings). The server env value is no longer needed."
+              ? "A token is configured (stored encrypted in settings). The bot picks it up from the backend."
               : "No token set — set it here, or add TELEGRAM_BOT_TOKEN to the server env as a fallback."}
           </p>
         </div>
@@ -243,7 +243,7 @@ export default function Bot() {
       <Card className="p-6 space-y-4 mt-6" data-testid="bot-test-card">
         <div>
           <h2 className="font-semibold text-sm">Send test message</h2>
-          <p className="text-xs text-slate-500 mt-0.5">Checks the Telegram bot token configured on the server (TELEGRAM_BOT_TOKEN).</p>
+          <p className="text-xs text-slate-500 mt-0.5">Checks the Telegram bot token configured here (Admin → Telegram Bot) or in the server env (TELEGRAM_BOT_TOKEN).</p>
         </div>
         <div className="grid sm:grid-cols-[220px_1fr_auto] gap-3 items-end">
           <div className="space-y-1.5"><Label className="text-xs">Chat ID</Label>
