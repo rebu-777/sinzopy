@@ -9,7 +9,7 @@ import re
 import secrets
 import time
 from abc import ABC, abstractmethod
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 
@@ -871,6 +871,14 @@ def _rw_name(value, fallback: str = "Customer") -> str:
     return text if len(text) >= 5 else fallback
 
 
+def _rw_vpa(d: dict) -> str | None:
+    """RWPayPro has no VPA field: it only appears as `pa=` inside the UPI deep link (data.pay_url)."""
+    link = str(d.get("pay_url") or "")
+    if link.lower().startswith("upi://"):
+        return (parse_qs(urlparse(link).query).get("pa") or [None])[0]
+    return None
+
+
 def _rw_phone(value) -> str:
     """RWPayPro answers 'phone number format error' for placeholders/short numbers, so refuse before signing."""
     digits = re.sub(r"\D", "", str(value or ""))
@@ -968,14 +976,14 @@ class RWPayProGateway(PaymentGateway):
             "email": ident["email"], "name": _rw_name(ident["name"]), "phone": _rw_phone(ident["phone"]),
             "deeplink_switch": "1", "notify_url": notify_url}))
         return {"gateway_order_no": d.get("order_no"), "gateway_status": "0", "status": "INITIATED",
-                "pay_url": d.get("pay_url_H5") or d.get("pay_url"), "raw": d}
+                "pay_url": d.get("pay_url_H5") or d.get("pay_url"), "payee_upi": _rw_vpa(d), "raw": d}
 
     def _result(self, kind: str, d: dict) -> dict:
         status = str(d.get("status") if d.get("status") is not None else "")
         return {"order_id": d.get("merchant_order_no"), "gateway_order_no": d.get("order_no"),
                 "gateway_status": status, "status": self.map_status(kind, status),
                 "amount": d.get("payment_amount") or d.get("order_amount"),
-                "utr": d.get("utr") or None, "raw": d}
+                "utr": d.get("utr") or None, "payee_upi": _rw_vpa(d), "raw": d}
 
     async def _query(self, kind: str, order_id: str) -> dict:
         d = await self._call(f"/open/nax/{kind}/findByNo",
