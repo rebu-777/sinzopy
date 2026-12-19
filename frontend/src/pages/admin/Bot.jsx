@@ -228,11 +228,11 @@ export default function Bot() {
           value={cfg.bot_msg_order_template}
           onSave={(t) => patch({ bot_msg_order_template: t })}
           onReset={() => patch({ bot_msg_order_template: "" })} />
-        <TemplateEditor label="Pending order (still unpaid after 10 min)" testId="tpl-pending" saving={saving}
+        <TemplateEditor label="Expired order (still unpaid after 10 min)" testId="tpl-expired" saving={saving}
           hint="Sent when the watched order is still pending after 10 minutes. Must include {order_id}."
-          value={cfg.bot_msg_pending_template}
-          onSave={(t) => patch({ bot_msg_pending_template: t })}
-          onReset={() => patch({ bot_msg_pending_template: "" })} />
+          value={cfg.bot_msg_expired_template}
+          onSave={(t) => patch({ bot_msg_expired_template: t })}
+          onReset={() => patch({ bot_msg_expired_template: "" })} />
         <TemplateEditor label="Status reply (/status)" testId="tpl-status" saving={saving}
           hint="Pending lookups. Must include {order_id}; {status} shows the order status."
           value={cfg.bot_msg_status_template}
