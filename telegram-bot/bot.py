@@ -314,7 +314,7 @@ async def watch(app: Application, chat_id: int, order_id: str, txn_id: str, amou
             return
     text = status_message({"order_id": order_id, "status": "PENDING", "amount": amount, "pay_url": pay_url,
                            "payee_upi": payee}, pay_url, TERMINAL,
-                          bot_cfg.get("pending_template") or bot_cfg.get("status_template"))
+                          bot_cfg.get("expired_template") or bot_cfg.get("status_template"))
     await send_html(app, chat_id, text, f"Still pending - check /status {order_id}"
                      + (f"\nPayment link: {pay_url}" if pay_url else ""))
 

@@ -36,18 +36,17 @@ DEFAULT_ORDER_TEMPLATE = (
     "<tg-emoji emoji-id=\"5350695039318114023\">🔗</tg-emoji> <a href=\"{pay_url}\">Open payment page</a>\n"
     "<tg-emoji emoji-id=\"5204242830687494041\">🧾</tg-emoji> Paid? Tap the button and send your UTR."
 )
-DEFAULT_PENDING_TEMPLATE = (
-    "<tg-emoji emoji-id=\"5386367538735104399\">⌛</tg-emoji> <b>PENDING ORDER</b>\n"
+DEFAULT_EXPIRED_TEMPLATE = (
+    "<tg-emoji emoji-id=\"5224607267797606837\">☄️</tg-emoji>  Order ID :\n"
     "\n"
-    "<tg-emoji emoji-id=\"5116159438062879454\">🙏</tg-emoji> ORDER ID\n"
-    "<code>{order_id}</code>\n"
+    "{order_id}\n"
     "\n"
-    "Rs : <b>{amount}</b>\n"
+    " <tg-emoji emoji-id=\"5872780869999005788\">❌</tg-emoji>  EXPIRED <tg-emoji emoji-id=\"5872780869999005788\">💰</tg-emoji>\n"
+    "\n"
+    "Amount: Rs {amount}\n"
     "\n"
     "Paid to UPI: {upi}\n"
-    "{pay_url}\n"
-    "\n"
-    "Paid already? Check /status {order_id}"
+    "{pay_url}"
 )
 DEFAULT_STATUS_TEMPLATE = (
     "<tg-emoji emoji-id=\"5231012545799666522\">🔍</tg-emoji> {status}\n"
@@ -83,7 +82,7 @@ BOT_DEFAULTS = {
     "bot_hidden_gateway_ids": [],
     "bot_poll_seconds": 30,
     "bot_msg_order_template": DEFAULT_ORDER_TEMPLATE,
-    "bot_msg_pending_template": DEFAULT_PENDING_TEMPLATE,
+    "bot_msg_expired_template": DEFAULT_EXPIRED_TEMPLATE,
     "bot_msg_status_template": DEFAULT_STATUS_TEMPLATE,
     "bot_msg_final_template": DEFAULT_FINAL_TEMPLATE,
 }
@@ -235,7 +234,7 @@ class BotConfigIn(BaseModel):
     bot_hidden_gateway_ids: list[str] | None = None
     bot_poll_seconds: int | None = Field(default=None, ge=5, le=3600)
     bot_msg_order_template: str | None = Field(default=None, max_length=3800)
-    bot_msg_pending_template: str | None = Field(default=None, max_length=3800)
+    bot_msg_expired_template: str | None = Field(default=None, max_length=3800)
     bot_msg_status_template: str | None = Field(default=None, max_length=3800)
     bot_msg_final_template: str | None = Field(default=None, max_length=3800)
     bot_telegram_token: str | None = Field(default=None, max_length=200)
@@ -271,9 +270,9 @@ async def admin_bot_config_update(body: BotConfigIn, request: Request, admin: di
     if "bot_msg_order_template" in upd:
         upd["bot_msg_order_template"] = validate_template((upd["bot_msg_order_template"] or "").strip()
                                                           or DEFAULT_ORDER_TEMPLATE)
-    if "bot_msg_pending_template" in upd:
-        upd["bot_msg_pending_template"] = validate_template((upd["bot_msg_pending_template"] or "").strip()
-                                                            or DEFAULT_PENDING_TEMPLATE,
+    if "bot_msg_expired_template" in upd:
+        upd["bot_msg_expired_template"] = validate_template((upd["bot_msg_expired_template"] or "").strip()
+                                                            or DEFAULT_EXPIRED_TEMPLATE,
                                                             STATUS_PLACEHOLDERS, required=("order_id",))
     if "bot_msg_status_template" in upd:
         upd["bot_msg_status_template"] = validate_template((upd["bot_msg_status_template"] or "").strip()
@@ -373,7 +372,7 @@ async def bot_config_feed(_: bool = Depends(require_bot_key)):
             "default_gateway_id": b["bot_default_gateway_id"], "allowed_user_ids": b["bot_allowed_user_ids"],
             "allowed_chat_ids": b["bot_allowed_chat_ids"], "poll_seconds": b["bot_poll_seconds"],
             "order_template": b["bot_msg_order_template"],
-            "pending_template": b["bot_msg_pending_template"],
+            "expired_template": b["bot_msg_expired_template"],
             "status_template": b["bot_msg_status_template"],
             "final_template": b["bot_msg_final_template"],
             "payin_min": money_str(s.get("payin_min")), "payin_max": money_str(s.get("payin_max")),
