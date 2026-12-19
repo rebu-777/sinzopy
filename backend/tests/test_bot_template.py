@@ -29,6 +29,15 @@ def test_unsupported_and_unbalanced_tags():
         validate_template("<b>{order_id}</i> {amount}")
 
 
+def test_pending_template_default_is_valid_and_drops_missing():
+    from bot import DEFAULT_PENDING_TEMPLATE, STATUS_PLACEHOLDERS, render_status_template
+    assert validate_template(DEFAULT_PENDING_TEMPLATE, STATUS_PLACEHOLDERS,
+                             required=("order_id",)) == DEFAULT_PENDING_TEMPLATE
+    txn = {"order_id": "PI7", "status": "PENDING", "amount": "99", "payee_upi": None, "pay_url": None}
+    msg = render_status_template(DEFAULT_PENDING_TEMPLATE, txn, None, "Pending")
+    assert "PI7" in msg and "Rs : <b>99</b>" in msg and "Paid to UPI" not in msg
+
+
 def test_render_escapes_and_drops_missing():
     t = "UPI {upi}\nID {order_id} Rs {amount}\n<a href=\"{pay_url}\">pay</a>"
     msg = render_order_template(t, "10&20", "a<@upi", "PI1", None)
