@@ -60,6 +60,26 @@ code, .font-mono {
     }
 }
 
+/* Moongames logo lockup: mark + wordmark. The mark takes the landing accent
+   when present, otherwise the gaming lime; the wordmark follows the surface ink. */
+.mg-mark {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    color: var(--lp-accent, var(--lime, #c8ff2e));
+    transition: opacity 0.2s ease;
+}
+.mg-mark:hover { opacity: 0.78; }
+.mg-mark-glyph { flex: none; }
+.mg-mark-word {
+    font-family: "Plus Jakarta Sans", ui-sans-serif, sans-serif;
+    font-size: 19px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    line-height: 1;
+    color: var(--lp-ink, #f3f5fa);
+}
+
 @keyframes rise {
     from { opacity: 0; transform: translateY(8px); }
     to { opacity: 1; transform: translateY(0); }

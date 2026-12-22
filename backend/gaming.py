@@ -193,6 +193,8 @@ async def featured_games():
 async def set_featured_games(body: FeaturedIn, request: Request, admin: dict = Depends(require_admin)):
     uids = list(dict.fromkeys(u.strip() for u in body.game_uids if u.strip() and len(u) <= 64))
     await db.system_settings.update_one({"_id": "featured_games"}, {"$set": {"game_uids": uids, "updated_at": now()}}, upsert=True)
+    await db.catalog_games.update_many({"_id": {"$in": uids}}, {"$set": {"featured": True}})
+    await db.catalog_games.update_many({"_id": {"$nin": uids}, "featured": True}, {"$set": {"featured": False}})
     await audit(admin, "featured_games.update", "settings", "featured_games", {"count": len(uids)}, request)
     return {"game_uids": uids}
 

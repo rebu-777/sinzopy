@@ -3,9 +3,11 @@ import asyncio
 import logging
 import os
 import re
+import sys
 import time
 import uuid
 
+import httpx
 from dotenv import load_dotenv
 from telegram import (BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions,
                       Update)
@@ -80,6 +82,47 @@ async def config_loop(app: Application):
         c = app.bot_data.get("cfg") or {}
         await asyncio.sleep(int(c.get("poll_seconds") or 30))
         await fetch_config(app)
+        maybe_restart_for_token(app)
+
+
+def token_rejected(token: str) -> bool:
+    """True only when Telegram says the token is bad; an unreachable API is not a verdict."""
+    head, sep, tail = token.partition(":")
+    if not sep or not head.isdigit() or not tail:
+        return True  # not a token shape: no point asking Telegram
+    try:
+        r = httpx.get(f"https://api.telegram.org/bot{token}/getMe", timeout=10)
+        return r.status_code == 401 or not r.json().get("ok")
+    except (httpx.HTTPError, ValueError):
+        return False
+
+
+def maybe_restart_for_token(app: Application):
+    """A token saved in Admin -> Telegram Bot takes effect without touching the server files."""
+    want = ((app.bot_data.get("cfg") or {}).get("telegram_token") or "").strip()
+    if not want or want == app.bot_data.get("token") or want == app.bot_data.get("rejected_token"):
+        return
+    if token_rejected(want):
+        app.bot_data["rejected_token"] = want
+        log.warning("the token saved in Admin -> Telegram Bot is not accepted by Telegram; keeping the current one")
+        return
+    log.info("bot token changed in Admin -> Telegram Bot; restarting")
+    os.execv(sys.executable, [sys.executable, *sys.argv])
+
+
+def resolve_token() -> str:
+    """Panel token wins so it can be rotated from the admin panel; BOT_TOKEN is the fallback."""
+    panel = PG.fetch_panel_token()
+    if panel and not token_rejected(panel):
+        log.info("Telegram token: Admin -> Telegram Bot")
+        return panel
+    if panel:
+        log.warning("the token saved in Admin -> Telegram Bot is not accepted by Telegram")
+    env = (os.environ.get("BOT_TOKEN") or "").strip()
+    if env:
+        log.info("Telegram token: BOT_TOKEN env")
+        return env
+    raise SystemExit("No Telegram bot token: save one in Admin -> Telegram Bot (or set BOT_TOKEN in .env)")
 
 
 # ---------------------------------------------------------------- Commands
@@ -366,8 +409,10 @@ async def post_shutdown(app: Application):
 
 
 def main():
-    app = (Application.builder().token(os.environ["BOT_TOKEN"])
+    token = resolve_token()
+    app = (Application.builder().token(token)
            .post_init(post_init).post_shutdown(post_shutdown).build())
+    app.bot_data["token"] = token
     # Telegram command names allow no hyphen, so "/create-order" is caught by the
     # Regex MessageHandler below; CommandHandler only registers the valid spellings.
     app.add_handler(CommandHandler(["start", "help"], cmd_help))

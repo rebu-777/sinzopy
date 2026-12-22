@@ -122,6 +122,16 @@ def test_create_payin_refuses_bad_phone_without_calling_the_gateway():
         raise AssertionError("expected GatewayError")
 
 
+def test_vpa_comes_from_the_upi_deep_link():
+    # RWPayPro has no payee_upi field: the collection VPA is only in data.pay_url (upi://pay?pa=...)
+    from gateways import _rw_vpa
+    d = {"pay_url": "upi://pay?pa=6289784462@ptyes&pn=pg&am=99.99&cu=INR&tn=826121904194596900",
+         "pay_url_H5": "https://icheckstand.iwmik.com/?orderNo=I098"}
+    assert _rw_vpa(d) == "6289784462@ptyes"
+    assert _rw_vpa({"pay_url": "https://icheckstand.iwmik.com/?orderNo=I098"}) is None
+    assert _rw_vpa({}) is None
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):

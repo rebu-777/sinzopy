@@ -20,7 +20,7 @@ export function useLobby() {
     api.get("/games/featured").then((r) => setFeatured(r.data.game_uids || [])).catch(() => setFeatured([]));
   }, []);
   return useMemo(() => {
-    const games = (live?.games || []).filter((g) => ICONS.has(g.game_uid)).map((g) => ({ ...g, real: true, img: `/games/${g.game_uid}.webp` }));
+    const games = (live?.games || []).filter((g) => g.image || ICONS.has(g.game_uid)).map((g) => ({ ...g, real: true, img: g.image || `/games/${g.game_uid}.webp` }));
     const counts = games.reduce((m, g) => ({ ...m, [g.game_type]: (m[g.game_type] || 0) + 1 }), {});
     const types = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
     const providers = (live?.providers || []).map((p) => ({ ...p, count: games.filter((g) => g.provider === p.code).length })).filter((p) => p.count);

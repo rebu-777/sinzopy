@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
-import { ArrowDownLeft, ArrowUpRight, Bot, HandCoins, BarChart3, FileClock, Flame, Gamepad2, LayoutDashboard, ListTree, LogOut, Menu, Network, Settings, ShieldCheck, UserCog, Users, X } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Bot, Building2, HandCoins, BarChart3, FileClock, Flame, Gamepad2, LayoutDashboard, Library, ListTree, LogOut, Menu, Network, Plug, Settings, ShieldCheck, Tags, UserCog, UserRoundCheck, Users, X } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { MoonMark } from "@/components/MoonMark";
 
@@ -14,10 +14,17 @@ const NAV = [
     { to: "/admin/reports", label: "Reports", icon: BarChart3 },
   ] },
   { group: "Routing & Gateways", items: [{ to: "/admin/gateways", label: "Gateway Management", icon: Network }] },
+  { group: "Games", items: [
+    { to: "/admin/games", label: "Games Dashboard", icon: Gamepad2, end: true },
+    { to: "/admin/games/catalog", label: "Game Catalog", icon: Library },
+    { to: "/admin/games/categories", label: "Categories", icon: Tags },
+    { to: "/admin/games/providers", label: "Providers & Studios", icon: Building2 },
+    { to: "/admin/featured-games", label: "Featured Games", icon: Flame },
+    { to: "/admin/demo-ids", label: "Demo-ID Accounts", icon: UserRoundCheck },
+    { to: "/admin/games/api", label: "Game API Settings", icon: Plug },
+  ] },
   { group: "Administration", items: [
     { to: "/admin/users", label: "User Management", icon: Users },
-    { to: "/admin/demo-ids", label: "Demo-ID Accounts", icon: Gamepad2 },
-    { to: "/admin/featured-games", label: "Featured Games", icon: Flame },
     { to: "/admin/audit", label: "Audit Logs", icon: FileClock },
     { to: "/admin/bot", label: "Telegram Bot", icon: Bot },
     { to: "/admin/settings", label: "System Settings", icon: Settings },

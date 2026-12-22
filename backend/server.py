@@ -14,6 +14,7 @@ from payouts import router as payouts_router
 from admin import router as admin_router
 from members import router as members_router
 from lobby import router as lobby_router
+from catalog import router as catalog_router
 from gaming import router as gaming_router
 from bot import router as bot_router, admin_router as admin_bot_router
 from gateways import GATEWAY_SEED
@@ -28,6 +29,12 @@ INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("email", ASCENDING)], name="email_uq", unique=True),
         IndexModel([("role", ASCENDING), ("status", ASCENDING)], name="role_status"),
         IndexModel([("created_at", DESCENDING)], name="created_desc"),
+    ],
+    "catalog_games": [
+        IndexModel([("enabled", ASCENDING), ("provider", ASCENDING)], name="enabled_provider"),
+        IndexModel([("game_type", ASCENDING)], name="game_type"),
+        IndexModel([("category", ASCENDING)], name="category"),
+        IndexModel([("game_name", ASCENDING)], name="game_name"),
     ],
     "withdrawal_requests": [
         IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_created"),
@@ -121,7 +128,7 @@ async def security_headers(request: Request, call_next):
     return response
 
 
-for r in (auth_router, payments_router, payouts_router, admin_router, members_router, lobby_router, gaming_router,
+for r in (auth_router, payments_router, payouts_router, admin_router, members_router, lobby_router, catalog_router, gaming_router,
           bot_router, admin_bot_router):
     app.include_router(r)
 

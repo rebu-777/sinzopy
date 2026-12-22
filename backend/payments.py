@@ -87,6 +87,15 @@ async def create_payment(body: CreatePaymentIn, request: Request, user: dict = D
         await db.payin_transactions.update_one({"_id": txn["_id"]}, {"$set": upd})
         raise HTTPException(502, "We could not start this payment. Please try again.")
 
+    if res.get("status") in ("FAILED", "CANCELLED", "EXPIRED"):
+        # The gateway accepted the request but refused the order (e.g. pay-ins paused).
+        # Record it honestly so /status and the bot report a failure, never a dead live link.
+        upd = {"gateway_order_no": res.get("gateway_order_no"), "gateway_status": res.get("gateway_status"),
+               "gateway_response": res["raw"], "last_check_error": "Gateway refused the order",
+               "status": res["status"], "updated_at": now()}
+        await db.payin_transactions.update_one({"_id": txn["_id"], "status": "CREATED"}, {"$set": upd})
+        await record_status("payin", txn["_id"], "CREATED", res["status"], "api_create", res.get("gateway_status"))
+        raise HTTPException(502, "We could not start this payment. Please try again.")
     if not res.get("pay_url"):
         await db.payin_transactions.update_one({"_id": txn["_id"]}, {"$set": {"gateway_order_no": res["gateway_order_no"], "gateway_response": res["raw"], "updated_at": now()}})
         raise HTTPException(502, "We could not open the payment page. Please contact support.")

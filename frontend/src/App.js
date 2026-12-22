@@ -11,6 +11,11 @@ import Games from "@/pages/Games";
 import Play from "@/pages/Play";
 import DemoIds from "@/pages/admin/DemoIds";
 import FeaturedGames from "@/pages/admin/FeaturedGames";
+import GamesDashboard from "@/pages/admin/games/GamesDashboard";
+import GameCatalog from "@/pages/admin/games/GameCatalog";
+import Categories from "@/pages/admin/games/Categories";
+import Providers from "@/pages/admin/games/Providers";
+import GameApiSettings from "@/pages/admin/GameApiSettings";
 import { homeFor } from "@/lib/home";
 import Withdraw from "@/pages/user/Withdraw";
 import Withdrawals from "@/pages/admin/Withdrawals";
@@ -78,6 +83,11 @@ export default function App() {
             <Route path="/admin/bot" element={<BotPage />} />
             <Route path="/admin/demo-ids" element={<DemoIds />} />
             <Route path="/admin/featured-games" element={<FeaturedGames />} />
+            <Route path="/admin/games" element={<GamesDashboard />} />
+            <Route path="/admin/games/catalog" element={<GameCatalog />} />
+            <Route path="/admin/games/categories" element={<Categories />} />
+            <Route path="/admin/games/providers" element={<Providers />} />
+            <Route path="/admin/games/api" element={<GameApiSettings />} />
             <Route path="/admin/account" element={<Account />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />

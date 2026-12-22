@@ -3,11 +3,9 @@ import { MoonMark } from "@/components/MoonMark";
 
 export function Mark() {
   return (
-    <Link to="/" className="flex items-center gap-3" data-testid="landing-logo">
-      <span className="lp-cut grid h-9 w-9 place-items-center bg-[var(--lime)] text-white">
-        <MoonMark className="h-5 w-5" />
-      </span>
-      <span className="lp-display text-xl tracking-wider">Moongames</span>
+    <Link to="/" className="mg-mark" data-testid="landing-logo" aria-label="Moongames home">
+      <MoonMark className="mg-mark-glyph h-7 w-7" />
+      <span className="mg-mark-word">Moongames</span>
     </Link>
   );
 }

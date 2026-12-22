@@ -63,7 +63,8 @@ async def _fetch(c: dict) -> dict:
             log.warning("game list failed for %s: %s", p.get("code"), res)
             continue
         for g in [x for x in res if x.get("status", 1) in (1, "1")][:MAX_PER_PROVIDER]:
-            item = {"game_uid": str(g.get("game_uid")), "game_name": g.get("game_name"), "game_type": (g.get("game_type") or "other").lower(), "provider": p["code"]}
+            item = {"game_uid": str(g.get("game_uid")), "game_name": g.get("game_name"), "game_type": (g.get("game_type") or "other").lower(),
+                    "provider": p["code"], "provider_name": p.get("name") or p["code"]}
             img = next((g[k] for k in IMG_KEYS if isinstance(g.get(k), str) and g[k].startswith("https://")), None)
             if img:
                 item["image"] = img
@@ -74,6 +75,9 @@ async def _fetch(c: dict) -> dict:
 @router.get("/lobby")
 async def lobby(request: Request):
     rate_limit(f"lobby:{client_ip(request)}", 60, 60)
+    from catalog import public_lobby
+    if await db.catalog_games.count_documents({}, limit=1):
+        return await public_lobby()
     c = await _cfg()
     if not c:
         return {"configured": False, "providers": [], "games": []}

@@ -194,7 +194,8 @@ def watch_interval(watched: int) -> int:
 
 class PayGate:
     def __init__(self, base_url: str, bot_key: str, username: str, password: str, transport=None):
-        self.http = httpx.AsyncClient(base_url=base_url.rstrip("/"), timeout=20, transport=transport)
+        self.base_url = base_url.rstrip("/")
+        self.http = httpx.AsyncClient(base_url=self.base_url, timeout=20, transport=transport)
         self.bot_key = bot_key
         self.username, self.password = username, password
         self.token: str | None = None
@@ -202,6 +203,16 @@ class PayGate:
 
     async def close(self):
         await self.http.aclose()
+
+    def fetch_panel_token(self) -> str | None:
+        """The Telegram token saved in Admin -> Telegram Bot (sync; used before the event loop starts)."""
+        try:
+            r = httpx.get(self.base_url + "/api/bot/config", headers={"X-Bot-Key": self.bot_key}, timeout=15)
+            if r.status_code == 200:
+                return (r.json().get("telegram_token") or "").strip() or None
+        except (httpx.HTTPError, ValueError):
+            return None
+        return None
 
     async def login(self):
         r = await self.http.post("/api/auth/login", json={"username": self.username, "password": self.password})

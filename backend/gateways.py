@@ -9,7 +9,7 @@ import re
 import secrets
 import time
 from abc import ABC, abstractmethod
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 
@@ -116,7 +116,16 @@ class YLPayGateway(PaymentGateway):
     def base_url(self) -> str:
         return self.credentials["base_url"].rstrip("/")
 
-    async def _call(self, method: str, path: str, payload: dict | None = None) -> dict:
+    @staticmethod
+    def _decode(resp) -> dict:
+        try:
+            return resp.json()
+        except ValueError:
+            raise GatewayError(f"Gateway returned HTTP {resp.status_code} with a non-JSON body", code=resp.status_code,
+                               transient=resp.status_code >= 500)
+
+    async def _send(self, method: str, path: str, payload: dict | None = None) -> dict:
+        """One signed request. A fresh timestamp+nonce per attempt, as the platform requires."""
         merchant_no = self.credentials["merchant_no"]
         api_key = self.credentials["api_key"]
         payload = _clean(payload or {})
@@ -138,35 +147,65 @@ class YLPayGateway(PaymentGateway):
                 resp = await http.request(method, self.base_url + path, **kwargs)
         except (httpx.TimeoutException, httpx.NetworkError, httpx.ProxyError) as exc:
             raise GatewayError(f"Gateway unreachable: {exc.__class__.__name__}", transient=True)
-        try:
-            body = resp.json()
-        except ValueError:
-            raise GatewayError(f"Gateway returned HTTP {resp.status_code} with a non-JSON body", code=resp.status_code, transient=resp.status_code >= 500)
+        body = self._decode(resp)
         code = body.get("code")
         if str(code) != "1000":
-            raise GatewayError(body.get("message") or "Gateway error", code=code, data=body.get("data"),
-                               transient=resp.status_code >= 500 and str(code) not in ("40102",))
+            msg = body.get("message") or "Gateway error"
+            if str(code) == "40102":
+                msg = "This order already exists at the gateway"
+            elif str(code) == "40201":
+                msg = "Order not found at the gateway"
+            data = body.get("data") if isinstance(body.get("data"), dict) else {}
+            # 4xx = the request was refused (bad key, IP, duplicate, params) -> not transient.
+            # 5xx = outcome unknown -> transient, so the caller verifies instead of marking FAILED.
+            transient = resp.status_code >= 500 and str(code) not in ("40102", "40201")
+            raise GatewayError(msg, code=code, data=data, transient=transient)
         return body.get("data") or {}
+
+    async def _call(self, method: str, path: str, payload: dict | None = None) -> dict:
+        return await self._send(method, path, payload)
 
     async def get_balance(self) -> dict:
         return await self._call("GET", "/open/mc/merchantBalance/query", {"currency": "INR"})
 
+    @staticmethod
+    def _payee_upi(data: dict) -> str | None:
+        """The collection VPA is top-level in 'standard'; 'extended' also carries it in cash_params."""
+        cash = data.get("cash_params") or {}
+        return data.get("payee_upi") or (cash.get("payee_upi") if isinstance(cash, dict) else None)
+
     async def create_payin(self, order_id, amount, currency, notify_url, return_url, customer=None):
-        data = await self._call("POST", "/open/mc/merchantPayin/create", {
+        payload = {
             "merchantOrderNo": order_id, "amount": amount, "currency": currency,
             "payinInterfaceStyle": "standard", "notifyUrl": notify_url,
+            "attach": order_id,  # the callback echoes it; the order id is all we need back
             "returnUrl": return_url if return_url and return_url.startswith("https://") else None,
-        })
+        }
+        try:
+            data = await self._call("POST", "/open/mc/merchantPayin/create", payload)
+        except GatewayError as exc:
+            # A send can time out after the platform created the order. Re-posting that
+            # merchantOrderNo answers 40102 "Duplicate" with no order data, so read the
+            # existing order back instead: the order id is the idempotency key.
+            if str(exc.code) != "40102":
+                raise
+            data = await self._call("GET", "/open/mc/merchantPayin/query", {"merchantOrderNo": order_id})
+        # A create can come back accepted-but-FAILED (e.g. the account cannot take payins now).
+        # Report that honest status so the caller never shows an unusable order as INITIATED.
+        status = str(data.get("status") or "").upper()
         return {"gateway_order_no": data.get("orderNo"), "gateway_status": data.get("status"),
-                "status": YL_PAYIN_MAP.get(data.get("status"), "INITIATED"), "pay_url": data.get("payUrl"),
-                "payee_upi": data.get("payee_upi"), "merchant_fee": data.get("merchantFee"),
-                "amount": data.get("amount"), "utr": data.get("utr"), "raw": data}
+                "status": YL_PAYIN_MAP.get(status, "INITIATED") if status else "INITIATED",
+                "pay_url": data.get("payUrl"), "payee_upi": self._payee_upi(data),
+                "merchant_fee": data.get("merchantFee"), "amount": data.get("amount"),
+                "utr": data.get("utr"), "raw": data}
 
     async def get_transaction_status(self, order_id):
         data = await self._call("GET", "/open/mc/merchantPayin/query", {"merchantOrderNo": order_id})
         return {"gateway_order_no": data.get("orderNo"), "gateway_status": data.get("status"),
                 "status": YL_PAYIN_MAP.get(data.get("status")), "amount": data.get("amount"),
-                "currency": data.get("currency"), "utr": data.get("utr"), "pay_url": data.get("payUrl"), "raw": data}
+                "currency": data.get("currency"), "utr": data.get("utr"), "pay_url": data.get("payUrl"),
+                # the query returns the collection VPA too: lets an existing order backfill it
+                "payee_upi": self._payee_upi(data), "merchant_fee": data.get("merchantFee"), "raw": data}
 
     async def create_payout(self, payout_id, amount, currency, beneficiary, notify_url):
         data = await self._call("POST", "/open/mc/merchantPayout/create", {
@@ -832,6 +871,14 @@ def _rw_name(value, fallback: str = "Customer") -> str:
     return text if len(text) >= 5 else fallback
 
 
+def _rw_vpa(d: dict) -> str | None:
+    """RWPayPro has no VPA field: it only appears as `pa=` inside the UPI deep link (data.pay_url)."""
+    link = str(d.get("pay_url") or "")
+    if link.lower().startswith("upi://"):
+        return (parse_qs(urlparse(link).query).get("pa") or [None])[0]
+    return None
+
+
 def _rw_phone(value) -> str:
     """RWPayPro answers 'phone number format error' for placeholders/short numbers, so refuse before signing."""
     digits = re.sub(r"\D", "", str(value or ""))
@@ -900,14 +947,14 @@ class RWPayProGateway(PaymentGateway):
             "email": email, "name": _rw_name(c.get("name")), "phone": _rw_phone(mobile),
             "deeplink_switch": "1", "notify_url": notify_url}))
         return {"gateway_order_no": d.get("order_no"), "gateway_status": "0", "status": "INITIATED",
-                "pay_url": d.get("pay_url_H5") or d.get("pay_url"), "raw": d}
+                "pay_url": d.get("pay_url_H5") or d.get("pay_url"), "payee_upi": _rw_vpa(d), "raw": d}
 
     def _result(self, kind: str, d: dict) -> dict:
         status = str(d.get("status") if d.get("status") is not None else "")
         return {"order_id": d.get("merchant_order_no"), "gateway_order_no": d.get("order_no"),
                 "gateway_status": status, "status": self.map_status(kind, status),
                 "amount": d.get("payment_amount") or d.get("order_amount"),
-                "utr": d.get("utr") or None, "raw": d}
+                "utr": d.get("utr") or None, "payee_upi": _rw_vpa(d), "raw": d}
 
     async def _query(self, kind: str, order_id: str) -> dict:
         d = await self._call(f"/open/nax/{kind}/findByNo",
