@@ -168,7 +168,8 @@ class GatewayConfigIn(BaseModel):
     api_key: str | None = Field(default=None, max_length=4000)  # RWPayPro DSA-1024 private key is ~600 base64 chars
     sign_salt: str | None = Field(default=None, max_length=500)
     callback_pub_key: str | None = Field(default=None, max_length=4000)  # RWPayPro callback verification public key
-    channel_no: str | None = Field(default=None, max_length=10)  # ArunPay collection channel (1111 on test)
+    channel_no: str | None = Field(default=None, max_length=10)  # ArunPay collection channel (1111 on test) / YLpay payin channel (3021)
+    channel_no_payout: str | None = Field(default=None, max_length=10)  # YLpay payout channel (3020)
     base_url: str | None = Field(default=None, max_length=300)
     callback_ips: str | None = Field(default=None, max_length=300)
 
@@ -204,7 +205,7 @@ async def _gateway(gw_id: str) -> dict:
 @router.get("/gateways")
 async def list_gateways(admin: dict = Depends(require_admin)):
     s = await db.system_settings.find_one({"_id": "global"})
-    gws = await db.payment_gateways.find({}).sort("slot", 1).to_list(10)
+    gws = await db.payment_gateways.find({}).sort("slot", 1).to_list(20)
     counts = {}
     for coll, key in (("payin_transactions", "payin"), ("payout_transactions", "payout")):
         for r in await db[coll].aggregate([{"$group": {"_id": "$gateway_id", "n": {"$sum": 1}}}]).to_list(None):
@@ -251,6 +252,18 @@ async def configure_gateway(gw_id: str, body: GatewayConfigIn, request: Request,
             raise HTTPException(400, "The channel number must be digits")
         if ch:
             enc["channel_no"] = encrypt(ch)
+    if gw.get("provider") == "ylpayys":
+        if not ch and not enc.get("channel_no"):
+            raise HTTPException(400, "The collection (pay-in) channel ID is required, e.g. 3021")
+        if ch and not ch.isdigit():
+            raise HTTPException(400, "The channel ID must be digits")
+        if ch:
+            enc["channel_no"] = encrypt(ch)
+        po_ch = (body.channel_no_payout or "").strip()
+        if po_ch and not po_ch.isdigit():
+            raise HTTPException(400, "The payout channel ID must be digits")
+        if po_ch:
+            enc["channel_no_payout"] = encrypt(po_ch)
     enc["merchant_no"] = encrypt(body.merchant_no.strip())
     enc["base_url"] = encrypt(base)
     if key:
