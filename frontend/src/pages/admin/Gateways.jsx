@@ -20,9 +20,9 @@ const Stat = ({ label, children }) => (
 );
 
 function ConfigureDialog({ gw, onClose, onSaved }) {
-  const [form, setForm] = useState({ merchant_no: "", api_key: "", callback_pub_key: "", channel_no: "", sign_salt: "", base_url: "", callback_ips: "" });
+  const [form, setForm] = useState({ merchant_no: "", api_key: "", callback_pub_key: "", channel_no: "", channel_no_payout: "", sign_salt: "", base_url: "", callback_ips: "" });
   const [saving, setSaving] = useState(false);
-  useEffect(() => { if (gw) setForm({ merchant_no: "", api_key: "", callback_pub_key: "", channel_no: "", sign_salt: "", base_url: gw.base_url || gw.default_base_url || "", callback_ips: (gw.callback_ips || []).join(", ") }); }, [gw]);
+  useEffect(() => { if (gw) setForm({ merchant_no: "", api_key: "", callback_pub_key: "", channel_no: "", channel_no_payout: "", sign_salt: "", base_url: gw.base_url || gw.default_base_url || "", callback_ips: (gw.callback_ips || []).join(", ") }); }, [gw]);
   if (!gw) return null;
   const ap = gw.provider === "astropay";
   const set = (k) => (e) => setForm((p) => ({ ...p, [k]: e.target.value }));
@@ -38,11 +38,15 @@ function ConfigureDialog({ gw, onClose, onSaved }) {
           <DialogDescription>Saved encrypted in the database only. They are never written to the code or shown again.</DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
-          <div><Label>{ap ? "Merchant Key" : gw.provider === "silkpay" ? "Merchant ID" : gw.provider === "inpay" || gw.provider === "hellopay" ? "Merchant code" : "Merchant number"}</Label><Input value={form.merchant_no} onChange={set("merchant_no")} placeholder={gw.merchant_no_masked || ""} autoComplete="off" data-testid="gateway-config-merchant-input" /></div>
-          <div><Label>{ap ? "Secret Key" : gw.provider === "silkpay" ? "Secret" : gw.provider === "inpay" ? "Merchant key" : gw.provider === "hellopay" ? "AES key (16 characters)" : gw.provider === "rwpaypro" ? "DSA private key (base64, 1024-bit)" : "API key"}</Label><Input type="password" value={form.api_key} onChange={set("api_key")} placeholder={gw.stored_in_panel ? "Leave blank to keep the saved key" : ""} autoComplete="new-password" data-testid="gateway-config-key-input" /></div>
+          <div><Label>{ap ? "Merchant Key" : gw.provider === "silkpay" || gw.provider === "ylpayys" ? "Merchant ID" : gw.provider === "inpay" || gw.provider === "hellopay" ? "Merchant code" : "Merchant number"}</Label><Input value={form.merchant_no} onChange={set("merchant_no")} placeholder={gw.merchant_no_masked || ""} autoComplete="off" data-testid="gateway-config-merchant-input" /></div>
+          <div><Label>{ap ? "Secret Key" : gw.provider === "silkpay" ? "Secret" : gw.provider === "inpay" ? "Merchant key" : gw.provider === "hellopay" ? "AES key (16 characters)" : gw.provider === "rwpaypro" ? "DSA private key (base64, 1024-bit)" : gw.provider === "ylpayys" ? "Merchant key" : "API key"}</Label><Input type="password" value={form.api_key} onChange={set("api_key")} placeholder={gw.stored_in_panel ? "Leave blank to keep the saved key" : ""} autoComplete="new-password" data-testid="gateway-config-key-input" /></div>
           <div><Label>Base URL</Label><Input value={form.base_url} onChange={set("base_url")} placeholder="https://" data-testid="gateway-config-baseurl-input" /></div>
           {gw.provider === "rwpaypro" && <div><Label>RWPayPro callback public key (base64)</Label><Input value={form.callback_pub_key} onChange={set("callback_pub_key")} placeholder={gw.stored_in_panel ? "Leave blank to keep the saved key" : "MIIBuDCCASwGByqGSM44..."} data-testid="gateway-config-callback-pubkey-input" /><p className="mt-1 text-[11px] text-slate-500">The public key RWPayPro issued for verifying their callbacks. Your signing key is separate.</p></div>}
           {gw.provider === "arunpay" && <div><Label>Collection channel number</Label><Input value={form.channel_no} onChange={set("channel_no")} placeholder="1111" data-testid="gateway-config-channel-input" /><p className="mt-1 text-[11px] text-slate-500">1111 on test, 2222 is the payment (payout) channel. Sent as channelNo on every collection order.</p></div>}
+          {gw.provider === "ylpayys" && <>
+            <div><Label>Collection (pay-in) channel ID</Label><Input value={form.channel_no} onChange={set("channel_no")} placeholder="3021" data-testid="gateway-config-channel-input" /><p className="mt-1 text-[11px] text-slate-500">综合代收 channel ID, sent as productId on every pay-in order (3021 for this account).</p></div>
+            <div><Label>Payout channel ID</Label><Input value={form.channel_no_payout} onChange={set("channel_no_payout")} placeholder="3020" data-testid="gateway-config-channel-payout-input" /><p className="mt-1 text-[11px] text-slate-500">综合代付 channel ID, sent as productId on every payout (3020 for this account; defaults to 3020 when left blank).</p></div>
+          </>}
           {gw.needs_sign_salt && <div><Label>Sign salt (32 characters)</Label><Input type="password" value={form.sign_salt} onChange={set("sign_salt")} placeholder={gw.stored_in_panel ? "Leave blank to keep the saved salt" : ""} autoComplete="new-password" data-testid="gateway-config-sign-salt-input" /></div>}
           {gw.default_callback_ips && <div><Label>Allowed callback IPs</Label><Input value={form.callback_ips} onChange={set("callback_ips")} placeholder={gw.default_callback_ips.join(", ")} data-testid="gateway-config-callback-ips-input" /><p className="mt-1 text-[11px] text-slate-500">Callbacks from any other IP are rejected. Separate several IPs with commas.</p></div>}
         </div>
