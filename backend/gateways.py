@@ -1205,17 +1205,72 @@ class YLPayYSGateway(PaymentGateway):
             except ValueError:
                 params = None
         if isinstance(params, dict):
-            return params.get("link") or params.get("payUrl") or None
+            link = params.get("link") or params.get("payUrl")
+            # a upi:// intent is not a web page: Telegram/React can only open http(s), and the VPA
+            # from it is reported separately as payee_upi
+            return link if isinstance(link, str) and link.lower().startswith(("http://", "https://")) else None
+        return None
+
+    @staticmethod
+    def _as_dict(value) -> dict:
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                return {}
+        return value if isinstance(value, dict) else {}
+
+    @classmethod
+    def _upi_vpa(cls, value) -> str | None:
+        """A VPA, either bare ("name@bank") or as `pa=` inside a `upi://pay?...` intent (cardInfo.link)."""
+        if isinstance(value, dict):
+            for key in ("link", "upi", "vpa", "upiId", "payeeAddress", "receiveAccount", "payUrl"):
+                found = cls._upi_vpa(value.get(key))
+                if found:
+                    return found
+            return None
+        if not isinstance(value, str):
+            return None
+        v = value.strip()
+        if v.lower().startswith("upi://"):
+            return (parse_qs(urlparse(v).query).get("pa") or [None])[0] or None
+        return v if "@" in v and " " not in v and "://" not in v and len(v) <= 100 else None
+
+    @classmethod
+    def _payee_upi(cls, out: dict) -> str | None:
+        """YLpay has no top-level VPA field: the collection UPI only comes back in `cardInfo`
+        (requestCardInfo=TRUE) as the payer's UPI intent, or under a plain VPA field on some channels.
+        """
+        for key in ("cardInfo", "CardInfo", "payParams"):
+            found = cls._upi_vpa(cls._as_dict(out.get(key)))
+            if found:
+                return found
+        for key in ("vpa", "upi", "upiId", "payeeUpi", "payee_upi", "receiveAccount"):
+            found = cls._upi_vpa(out.get(key))
+            if found:
+                return found
         return None
 
     async def create_payin(self, order_id, amount, currency, notify_url, return_url, customer=None):
         payload = {"productId": self._payin_channel, "mchOrderNo": order_id, "amount": _ar_cents(amount),
-                   "clientIp": "0.0.0.0", "notifyUrl": notify_url}
+                   "clientIp": "0.0.0.0", "notifyUrl": notify_url,
+                   # string, not boolean: the vendor signs the value as received, and a JSON boolean
+                   # would be signed here as "True" but at the vendor as "true"
+                   "requestCardInfo": "TRUE"}
         if return_url:
             payload["returnUrl"] = return_url
-        out = await self._call("/v1.0/api/order/create", payload)
+        try:
+            out = await self._call("/v1.0/api/order/create", payload)
+        except GatewayError as exc:
+            # a non-transient error (retCode != SUCCESS) is a definite refusal: no order exists at the
+            # vendor, so one retry without the optional card-info flag is safe and keeps pay-ins working
+            # on accounts that reject the flag with any error code. A transient error is unknown outcome.
+            if exc.transient:
+                raise
+            payload.pop("requestCardInfo", None)
+            out = await self._call("/v1.0/api/order/create", payload)
         return {"gateway_order_no": out.get("payOrderId"), "gateway_status": "10", "status": "INITIATED",
-                "pay_url": self._pay_url(out), "raw": out}
+                "pay_url": self._pay_url(out), "payee_upi": self._payee_upi(out), "raw": out}
 
     async def create_payout(self, payout_id, amount, currency, beneficiary, notify_url):
         is_upi = beneficiary.get("method") == "UPI"
@@ -1244,7 +1299,10 @@ class YLPayYSGateway(PaymentGateway):
         return {"order_id": out.get("mchOrderNo"), "gateway_order_no": out.get("payOrderId"), "gateway_status": status,
                 "status": self.map_status(kind, status),
                 "amount": _ar_rupees(amount_fen) if amount_fen is not None else None,
-                "utr": out.get("utr") or None, "merchant_fee": fee, "raw": out}
+                "utr": out.get("utr") or None, "merchant_fee": fee,
+                # query/callback payloads carry no UPI today, but a vendor extension field is copied
+                # onto existing orders by apply_gateway_result when one is present
+                "payee_upi": self._payee_upi(out), "raw": out}
 
     async def _query(self, kind: str, order_id: str) -> dict:
         out = await self._call("/v1.0/api/order/query", {"mchOrderNo": order_id})

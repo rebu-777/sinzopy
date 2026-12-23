@@ -103,6 +103,32 @@ def test_pay_url_extraction():
     assert YLPayYSGateway._pay_url({"payParams": '{"link":"https://pay.x/2"}'}) == "https://pay.x/2"
     assert YLPayYSGateway._pay_url({"payParams": {"link": "https://pay.x/3"}}) == "https://pay.x/3"
     assert YLPayYSGateway._pay_url({}) is None
+    # a upi:// intent is a deep link, not a page: never used as pay_url (the VPA is extracted instead)
+    assert YLPayYSGateway._pay_url({"payParams": {"link": "upi://pay?pa=a@b&am=1"}}) is None
+
+
+CARD_INFO_LINK = ("upi://pay?ver=01&orgid=159052&mode=01&pa=1234567@kbl"
+                  "&pn=KUMMARI%20CHINNA%20NARASIMHULU&mc=5199&cu=INR&tn=&am=")
+
+
+def test_payee_upi_extraction():
+    upi = YLPayYSGateway._payee_upi
+    # documented create-order example: requestCardInfo=true returns cardInfo.link with pa=<VPA>
+    assert upi({"payUrl": "https://pay.x/1", "cardInfo": {"bankCard": "565", "link": CARD_INFO_LINK}}) == "1234567@kbl"
+    # key casing is inconsistent between the schema (CardInfo) and the example (cardInfo)
+    assert upi({"CardInfo": {"link": CARD_INFO_LINK}}) == "1234567@kbl"
+    # payParams can be an object or a JSON string
+    assert upi({"payParams": {"link": CARD_INFO_LINK}}) == "1234567@kbl"
+    assert upi({"payParams": '{"link": "%s"}' % CARD_INFO_LINK}) == "1234567@kbl"
+    # plain VPA fields used by sibling vendors / possible channel extensions
+    assert upi({"vpa": "merchant@okaxis"}) == "merchant@okaxis"
+    assert upi({"cardInfo": {"upi": "merchant@ybl"}}) == "merchant@ybl"
+    assert upi({"payee_upi": "upi://pay?pa=foo@bar&am=10"}) == "foo@bar"
+    # empty / unusable values are ignored
+    assert upi({"retCode": "SUCCESS", "payUrl": "https://pay.x/1", "cardInfo": None, "payParams": {}}) is None
+    assert upi({}) is None
+    assert upi({"cardInfo": {"link": "https://example.com/pay"}}) is None
+    assert upi({"vpa": "not a vpa"}) is None
 
 
 def _capture(gw, response):
@@ -123,10 +149,101 @@ def test_create_payin_payload():
                                       "https://games.sinzopy.com/return"))
     path, payload = calls[0]
     assert path == "/v1.0/api/order/create"
+    # requestCardInfo is a string ("TRUE"): the vendor signs values as text, so a JSON boolean
+    # would be signed "True" here and "true" there
     assert payload == {"productId": "3021", "mchOrderNo": "PI1", "amount": 10000, "clientIp": "0.0.0.0",
                        "notifyUrl": "https://games.sinzopy.com/api/webhooks/gateway-9",
-                       "returnUrl": "https://games.sinzopy.com/return"}
+                       "returnUrl": "https://games.sinzopy.com/return", "requestCardInfo": "TRUE"}
+    assert isinstance(payload["requestCardInfo"], str)
     assert out["pay_url"] == "https://pay.x/9" and out["gateway_order_no"] == "P9" and out["status"] == "INITIATED"
+    # the response carried no card info: the order still works, just without a VPA
+    assert out["payee_upi"] is None
+
+
+def test_create_payin_returns_payee_upi_from_card_info():
+    gw = gateway()
+    response = {"retCode": "SUCCESS", "payOrderId": "P9", "payUrl": "https://pay.x/9", "payParams": {},
+                "cardInfo": {"bankCard": "5656656565611", "userName": "asdf aaaa", "bankName": None,
+                             "amount": 10000, "timeoutMinutes": 15, "link": CARD_INFO_LINK}}
+    calls = _capture(gw, response)
+    out = asyncio.run(gw.create_payin("PI1", "100.00", "INR", "https://x/api/webhooks/gateway-9", None))
+    assert out["payee_upi"] == "1234567@kbl"
+    assert out["pay_url"] == "https://pay.x/9"
+    assert out["raw"] is response and "returnUrl" not in calls[0][1]
+
+
+def test_create_payin_retries_without_request_card_info_on_any_definite_refusal():
+    # whatever code the vendor uses to reject the flag (FAIL, param error, bad sign), the retry goes
+    # out without it and a working account keeps taking pay-ins
+    for code in ("FAIL", "PARAM_ERROR", "SIGN_ERROR", None):
+        gw = gateway()
+        calls = []
+
+        async def fake_call(path, payload):
+            calls.append(dict(payload))
+            if "requestCardInfo" in payload:
+                raise GatewayError("request rejected", code=code)
+            return {"retCode": "SUCCESS", "payOrderId": "P10", "payUrl": "https://pay.x/10"}
+
+        gw._call = fake_call
+        out = asyncio.run(gw.create_payin("PI2", "100.00", "INR", "https://x/api/webhooks/gateway-9", None))
+        assert len(calls) == 2 and calls[0]["requestCardInfo"] == "TRUE" and "requestCardInfo" not in calls[1], code
+        assert out["gateway_order_no"] == "P10" and out["pay_url"] == "https://pay.x/10" and out["payee_upi"] is None
+
+
+def test_create_payin_raises_when_retry_without_flag_also_fails():
+    gw = gateway()
+    calls = []
+
+    async def fake_call(path, payload):
+        calls.append(dict(payload))
+        raise GatewayError("添加订单时出错: 资源不足", code="FAIL")
+
+    gw._call = fake_call
+    try:
+        asyncio.run(gw.create_payin("PI4", "100.00", "INR", "https://x/api/webhooks/gateway-9", None))
+    except GatewayError as exc:
+        assert str(exc) == "添加订单时出错: 资源不足" and exc.code == "FAIL" and not exc.transient
+    else:
+        raise AssertionError("expected GatewayError")
+    assert len(calls) == 2 and "requestCardInfo" in calls[0] and "requestCardInfo" not in calls[1]
+
+
+def test_create_payin_does_not_retry_transient_error():
+    gw = gateway()
+    calls = []
+
+    async def fake_call(path, payload):
+        calls.append(dict(payload))
+        raise GatewayError("Gateway unreachable: TimeoutException", transient=True)
+
+    gw._call = fake_call
+    try:
+        asyncio.run(gw.create_payin("PI3", "100.00", "INR", "https://x/api/webhooks/gateway-9", None))
+    except GatewayError as exc:
+        assert exc.transient
+    else:
+        raise AssertionError("expected GatewayError for transient failure")
+    assert len(calls) == 1  # outcome unknown: retrying could create a second order
+
+
+def test_request_card_info_is_signed_as_sent():
+    # the signed text must contain the same string value the vendor will parse from the JSON body
+    gw = gateway()
+    payload = {"mchId": "10", "productId": "3021", "mchOrderNo": "PI1", "amount": 10000, "clientIp": "0.0.0.0",
+               "notifyUrl": "https://x/api/webhooks/gateway-9", "requestCardInfo": "TRUE"}
+    assert gw._sig(payload) == ylpayys_sign(
+        {"mchId": "10", "productId": "3021", "mchOrderNo": "PI1", "amount": "10000", "clientIp": "0.0.0.0",
+         "notifyUrl": "https://x/api/webhooks/gateway-9", "requestCardInfo": "TRUE"}, KEY)
+
+
+def test_query_result_includes_payee_upi_when_present_and_none_otherwise():
+    gw = gateway()
+    _capture(gw, {"retCode": "SUCCESS", "mchOrderNo": "PI1", "status": 1, "amount": 10000})
+    assert asyncio.run(gw.get_transaction_status("PI1"))["payee_upi"] is None
+    _capture(gw, {"retCode": "SUCCESS", "mchOrderNo": "PI1", "status": 1, "amount": 10000,
+                  "cardInfo": {"link": CARD_INFO_LINK}})
+    assert asyncio.run(gw.get_transaction_status("PI1"))["payee_upi"] == "1234567@kbl"
 
 
 def test_create_payout_payload_bank_and_upi():
