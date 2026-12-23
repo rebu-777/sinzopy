@@ -87,6 +87,23 @@ def pay_text(order_id: str, amount: str, txn: dict, pay_url: str | None) -> str:
 
 
 ORDER_PLACEHOLDER_RE = re.compile(r"\{(amount|upi|order_id|pay_url|status|utr)\}")
+# Entities that stop Telegram from auto-linking a value: inside them, "name@bank"
+# is plain text; bare, Telegram turns a VPA into a blue mailto: link.
+_NO_LINKIFY_TAGS = ("code", "pre", "a")
+
+
+def _inside(tag: str, line: str, pos: int) -> bool:
+    """True when position `pos` of `line` sits inside an open <tag>...</tag>."""
+    head = line[:pos].lower()
+    return head.count(f"<{tag}") > head.count(f"</{tag}>")
+
+
+def _fill(m: re.Match, line: str, vals: dict) -> str:
+    """Substitute one placeholder, keeping a UPI from becoming an email link."""
+    name, val = m.group(1), vals[m.group(1)]
+    if name == "upi" and val and not any(_inside(t, line, m.start()) for t in _NO_LINKIFY_TAGS):
+        return f"<b><code>{val}</code></b>"
+    return val
 
 
 def render_template(template: str, values: dict, line_names=("upi", "pay_url")) -> str:
@@ -94,7 +111,8 @@ def render_template(template: str, values: dict, line_names=("upi", "pay_url")) 
 
     A line using a placeholder from line_names that has no value is dropped,
     together with a plain label line directly above it, instead of leaving an
-    empty label or a dead link.
+    empty label or a dead link. A {upi} left bare is wrapped in <b><code> so
+    Telegram shows the VPA as text instead of auto-linking it as an email.
     """
     vals = {k: html.escape(str(v)) if v else "" for k, v in values.items()}
     vals = {k: (vals[k] or "https://t.me") if k == "pay_url" else vals[k] for k in vals}
@@ -108,7 +126,7 @@ def render_template(template: str, values: dict, line_names=("upi", "pay_url")) 
                     and not ORDER_PLACEHOLDER_RE.search(keep[-1]):
                 keep.pop()
             continue
-        keep.append(ORDER_PLACEHOLDER_RE.sub(lambda m: vals[m.group(1)], line))
+        keep.append(ORDER_PLACEHOLDER_RE.sub(lambda m: _fill(m, line, vals), line))
     return "\n".join(keep).strip()
 
 
@@ -153,7 +171,7 @@ def final_message(order_id: str, amount: str, txn: dict, payee: str | None = Non
     lines = [f"Order {order_id}: {status}", f"Amount: Rs {amount}"]
     upi = upi_vpa(txn.get("payee_upi")) or upi_vpa(payee)
     if upi:
-        lines.append(f"Paid to UPI: {upi}")
+        lines.append(f"Paid to UPI: <b><code>{html.escape(upi)}</code></b>")
     if pay_url and (not upi or status != "SUCCESS"):
         lines.append(f"Payment link: {pay_url}")
     if txn.get("utr"):
@@ -171,7 +189,7 @@ def status_message(txn: dict, pay_url: str | None = None, terminal=("SUCCESS", "
     lines = [f"Order {txn.get('order_id')}: {status}", f"Amount: Rs {txn.get('amount')}"]
     upi = upi_vpa(txn.get("payee_upi"))
     if upi:
-        lines.append(f"UPI: {upi}")
+        lines.append(f"UPI: <b><code>{html.escape(upi)}</code></b>")
     if txn.get("utr"):
         lines.append(f"UTR: {txn['utr']}")
     link = pay_url or txn.get("pay_url")

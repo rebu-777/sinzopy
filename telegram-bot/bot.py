@@ -376,7 +376,8 @@ async def reply_status(update: Update, txn: dict, pay_url: str | None = None, bo
                                         link_preview_options=LinkPreviewOptions(is_disabled=True))
     except BadRequest as exc:  # an admin template with invalid HTML: never lose the reply
         log.warning("status message rejected (%s); sending the built-in one", exc)
-        await update.message.reply_text(status_message(txn, pay_url, TERMINAL), reply_markup=markup)
+        await update.message.reply_text(status_message(txn, pay_url, TERMINAL), parse_mode="HTML",
+                                        reply_markup=markup)
     status = (txn.get("status") or "").upper()
     result = "SUCCESS" if status == "SUCCESS" else ("FAILED" if status in TERMINAL else "CREATED")
     await alog(update, "/status", result, order_id=txn.get("order_id"), txn_id=txn.get("id"))

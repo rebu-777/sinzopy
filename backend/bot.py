@@ -7,6 +7,7 @@ import os
 import re
 from datetime import timedelta
 from typing import Literal
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
@@ -165,12 +166,37 @@ def validate_template(t: str, allowed=TEMPLATE_PLACEHOLDERS, required=("order_id
     return t
 
 
+def _vpa(value) -> str | None:
+    """'upi://pay?pa=x@y&pn=..' -> 'x@y'. A plain VPA passes through (same as the bot's upi_vpa)."""
+    if not value:
+        return None
+    v = str(value).strip()
+    if v.lower().startswith("upi://"):
+        return (parse_qs(urlparse(v).query).get("pa") or [None])[0]
+    return v if "@" in v and " " not in v else None
+
+
+def _inside(tag: str, line: str, pos: int) -> bool:
+    """True when position `pos` of `line` sits inside an open <tag>...</tag>."""
+    head = line[:pos].lower()
+    return head.count(f"<{tag}") > head.count(f"</{tag}>")
+
+
+def _fill(m: re.Match, line: str, vals: dict) -> str:
+    """Substitute one placeholder, keeping a UPI from becoming an email link."""
+    name, val = m.group(1), vals[m.group(1)]
+    if name == "upi" and val and not any(_inside(t, line, m.start()) for t in ("code", "pre", "a")):
+        return f"<b><code>{val}</code></b>"
+    return val
+
+
 def render_template(template: str, values: dict, line_names=("upi", "pay_url")) -> str:
     """Fill a template with escaped values.
 
     A line using a placeholder from line_names that has no value is dropped,
     together with a plain label line directly above it, instead of leaving an
-    empty label or a dead link.
+    empty label or a dead link. A {upi} left bare is wrapped in <b><code> so
+    Telegram shows the VPA as text instead of auto-linking it as an email.
     """
     vals = {k: html.escape(str(v)) if v else "" for k, v in values.items()}
     vals = {k: (vals[k] or "https://t.me") if k == "pay_url" else vals[k] for k in vals}
@@ -184,7 +210,7 @@ def render_template(template: str, values: dict, line_names=("upi", "pay_url")) 
                     and not _TEMPLATE_PLACEHOLDER_RE.search(out[-1]):
                 out.pop()
             continue
-        out.append(_TEMPLATE_PLACEHOLDER_RE.sub(lambda m: vals[m.group(1)], line))
+        out.append(_TEMPLATE_PLACEHOLDER_RE.sub(lambda m: _fill(m, line, vals), line))
     return "\n".join(out).strip()
 
 
@@ -197,7 +223,7 @@ def render_order_template(template: str, amount: str, upi: str | None, order_id:
 def render_status_template(template: str, txn: dict, pay_url: str | None = None, status: str | None = None) -> str:
     """Fill the status template: {order_id} {status} {amount} {upi} {utr} {pay_url}."""
     values = {"order_id": txn.get("order_id") or "", "status": status or (txn.get("status") or "").upper(),
-              "amount": txn.get("amount") or "", "upi": txn.get("payee_upi"),
+              "amount": txn.get("amount") or "", "upi": _vpa(txn.get("payee_upi")),
               "utr": txn.get("utr"), "pay_url": pay_url or txn.get("pay_url")}
     text = render_template(template, values, line_names=("upi", "utr", "pay_url"))
     return text if text else f"Order {html.escape(str(values['order_id']))}: {html.escape(str(values['status']))}"

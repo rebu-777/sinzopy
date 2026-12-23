@@ -152,13 +152,33 @@ def test_status_message_clean_upi_and_link():
     txn = {"order_id": "PI1", "status": "PENDING", "amount": "166.00",
            "payee_upi": intent, "pay_url": "https://pay/1"}
     msg = status_message(txn)
-    assert "UPI: 8081403871@ptyes" in msg
+    assert "UPI: <b><code>8081403871@ptyes</code></b>" in msg
     assert "upi://" not in msg and "nonce=" not in msg
     assert "Payment link: https://pay/1" in msg
     # Terminal order: no link.
     done = {**txn, "status": "SUCCESS", "utr": "UTR9"}
     msg2 = status_message(done)
     assert "UTR: UTR9" in msg2 and "Payment link" not in msg2
+
+
+def test_bare_upi_is_wrapped_so_telegram_does_not_linkify_it():
+    # A bare "name@bank" is auto-detected as an email and shown as a blue mailto
+    # link; inside <code> Telegram keeps it as plain text.
+    t = "Paid to UPI: {upi}"
+    msg = render_order_template(t, "1", "7995577250@mbk", "PI1", None)
+    assert msg == "Paid to UPI: <b><code>7995577250@mbk</code></b>"
+    # A template that already wraps the VPA is left alone (no double wrapping).
+    wrapped = render_order_template("UPI {upi}", "1", "a@upi", "PI1", None)  # sanity: bare
+    assert wrapped == "UPI <b><code>a@upi</code></b>"
+    kept = render_order_template("<b><code>{upi}</code></b>", "1", "a@upi", "PI1", None)
+    assert kept == "<b><code>a@upi</code></b>"
+    pre = render_order_template("<pre>{upi}</pre>", "1", "a@upi", "PI1", None)
+    assert pre == "<pre>a@upi</pre>"
+
+
+def test_builtin_fallbacks_wrap_upi():
+    assert "Paid to UPI: <b><code>x@upi</code></b>" in final_message("PI1", "1", {"status": "SUCCESS", "payee_upi": "x@upi"})
+    assert "UPI: <b><code>x@upi</code></b>" in status_message({"order_id": "PI1", "status": "PENDING", "payee_upi": "x@upi"})
 
 
 def test_utr_link():
