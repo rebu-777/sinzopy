@@ -228,6 +228,17 @@ async def _handle_webhook(slot_id: str, request: Request):
     return _ack(ack)
 
 
+@router.get("/webhooks/gateway-9")
+async def webhook_gateway_9_get(request: Request):
+    # YLpay (ylpayys) sends payment notifications as GET with all fields in the query string
+    return await _handle_webhook("gateway_9", request)
+
+
+@router.post("/webhooks/gateway-9")
+async def webhook_gateway_9(request: Request):
+    return await _handle_webhook("gateway_9", request)
+
+
 @router.get("/webhooks/{slot}")
 async def webhook_browser_return(slot: str):
     """Some hosted checkout pages send the customer's browser to the callback URL after payment."""

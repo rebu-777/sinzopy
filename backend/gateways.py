@@ -1151,13 +1151,175 @@ class ArunPayGateway(PaymentGateway):
         return AR_PAYIN_MAP.get(str(gateway_status or ""))
 
 
+# ---------------------------------------------------------------- YLpay (ylpayys.com /v1.0/api/order, MD5, amounts in paise)
+
+# payin: 0 paying, 1 success, 2 failed, 3 timed out (may still become success later), 10 created, 11 create failed
+YLYS_PAYIN_MAP = {"0": "PENDING", "1": "SUCCESS", "2": "FAILED", "3": "EXPIRED", "10": "PENDING", "11": "FAILED"}
+# payout: 0 processing, 1 success, 5/7 rejected ("驳回中"/"已驳回", both count as failed), 9 reversed, 10 created, 11 create failed
+YLYS_PAYOUT_MAP = {"0": "PROCESSING", "1": "SUCCESS", "3": "FAILED", "5": "FAILED", "7": "FAILED", "9": "REVERSED",
+                   "10": "PROCESSING", "11": "FAILED"}
+YLYS_DEFAULT_PAYOUT_CHANNEL = "3020"
+
+
+def ylpayys_sign(params: dict, key: str) -> str:
+    """upper(MD5("a=1&b=2&...&secretKey=" + KEY.upper())); ASCII-sorted k=v, empty/"null" values and sign skipped."""
+    kept = {k: str(v) for k, v in params.items()
+            if k != "sign" and v is not None and str(v) not in ("", "null")}
+    raw = "&".join(f"{k}={kept[k]}" for k in sorted(kept)) + "&secretKey=" + key.upper()
+    return hashlib.md5(raw.encode("utf-8")).hexdigest().upper()
+
+
+class YLPayYSGateway(PaymentGateway):
+    provider = "ylpayys"
+    payout_methods = ["BANK", "UPI"]
+    webhook_ack = "SUCCESS"  # vendor accepts SUCCESS / OK / RIGHT; anything else is retried
+
+    def _sig(self, params: dict) -> str:
+        return ylpayys_sign(params, self.credentials["api_key"])
+
+    @property
+    def _payin_channel(self) -> str:
+        return str(self.credentials["channel_no"])
+
+    @property
+    def _payout_channel(self) -> str:
+        return str(self.credentials.get("channel_no_payout") or YLYS_DEFAULT_PAYOUT_CHANNEL)
+
+    async def _post(self, path: str, payload: dict) -> tuple[dict, int]:
+        body = {"mchId": self.credentials["merchant_no"], **payload}
+        body["sign"] = self._sig(body)
+        try:
+            async with httpx.AsyncClient(timeout=25.0, proxy=self.credentials.get("proxy_url") or None) as http:
+                resp = await http.post(self.credentials["base_url"].rstrip("/") + path, json=body)
+        except (httpx.TimeoutException, httpx.NetworkError, httpx.ProxyError) as exc:
+            raise GatewayError(f"Gateway unreachable: {exc.__class__.__name__}", transient=True)
+        try:
+            out = resp.json()
+        except ValueError:
+            raise GatewayError(f"Gateway returned HTTP {resp.status_code} with a non-JSON body", code=resp.status_code, transient=resp.status_code >= 500)
+        if not isinstance(out, dict):
+            raise GatewayError("Gateway returned an unexpected response", transient=True)
+        return out, resp.status_code
+
+    async def _call(self, path: str, payload: dict) -> dict:
+        out, http_status = await self._post(path, payload)
+        code = out.get("retCode")
+        if str(code) != "SUCCESS":
+            # retCode FAIL is a definite refusal (e.g. merchant balance too low); a missing retCode on a 5xx is retryable
+            raise GatewayError(str(out.get("retMsg") or out.get("msg") or "Gateway rejected the request"),
+                               code=code if code is not None else out.get("code"), transient=code is None and http_status >= 500)
+        return out
+
+    async def get_balance(self) -> dict:
+        out, _ = await self._post("/v1.0/api/order/queryMerchantBalance", {})
+        if str(out.get("code")) != "200":
+            raise GatewayError(str(out.get("msg") or "Gateway error"), code=out.get("code"))
+        fen = out.get("data")
+        if isinstance(fen, dict):
+            fen = fen.get("balance", fen.get("amount"))
+        if isinstance(fen, bool) or not isinstance(fen, (int, float, str)):
+            raise GatewayError("Gateway returned an unexpected balance", transient=True)
+        try:
+            balance = _ar_rupees(fen)
+        except Exception:
+            raise GatewayError("Gateway returned an unexpected balance", transient=True)
+        return {"balances": [{"currency": "INR", "balance": balance, "availableBalance": balance, "frozenBalance": "0.00"}]}
+
+    @staticmethod
+    def _pay_url(out: dict) -> str | None:
+        if out.get("payUrl"):
+            return out["payUrl"]
+        params = out.get("payParams")
+        if isinstance(params, str):
+            try:
+                params = json.loads(params)
+            except ValueError:
+                params = None
+        if isinstance(params, dict):
+            return params.get("link") or params.get("payUrl") or None
+        return None
+
+    async def create_payin(self, order_id, amount, currency, notify_url, return_url, customer=None):
+        payload = {"productId": self._payin_channel, "mchOrderNo": order_id, "amount": _ar_cents(amount),
+                   "clientIp": "0.0.0.0", "notifyUrl": notify_url}
+        if return_url:
+            payload["returnUrl"] = return_url
+        out = await self._call("/v1.0/api/order/create", payload)
+        return {"gateway_order_no": out.get("payOrderId"), "gateway_status": "10", "status": "INITIATED",
+                "pay_url": self._pay_url(out), "raw": out}
+
+    async def create_payout(self, payout_id, amount, currency, beneficiary, notify_url):
+        is_upi = beneficiary.get("method") == "UPI"
+        payload = {"productId": self._payout_channel, "mchOrderNo": payout_id, "amount": _ar_cents(amount),
+                   "clientIp": "0.0.0.0", "notifyUrl": notify_url,
+                   "userName": beneficiary.get("name") or "",
+                   "cardNumber": beneficiary.get("account_no") or "",
+                   "ifscCode": "" if is_upi else (beneficiary.get("ifsc") or ""),
+                   "bankName": "" if is_upi else (beneficiary.get("bank_name") or ""),  # key must be present even when empty
+                   "accountType": "upi" if is_upi else "bank"}
+        out = await self._call("/v1.0/api/order/create", payload)
+        return {"gateway_order_no": out.get("payOrderId"), "gateway_status": "10", "raw": out}
+
+    def _result(self, kind: str, out: dict) -> dict:
+        raw_status = out.get("status")
+        status = "" if raw_status is None else str(raw_status)
+        amount_fen, income_fen = out.get("amount"), out.get("income")
+        fee = None
+        if amount_fen is not None and income_fen is not None:
+            try:
+                if gw_dec(amount_fen) >= gw_dec(income_fen):
+                    fee = _ar_rupees(gw_dec(amount_fen) - gw_dec(income_fen))
+            except Exception:
+                fee = None
+        # `amount` is the order amount we submitted; realAmount/paidAmount/income are float-adjusted payer figures
+        return {"order_id": out.get("mchOrderNo"), "gateway_order_no": out.get("payOrderId"), "gateway_status": status,
+                "status": self.map_status(kind, status),
+                "amount": _ar_rupees(amount_fen) if amount_fen is not None else None,
+                "utr": out.get("utr") or None, "merchant_fee": fee, "raw": out}
+
+    async def _query(self, kind: str, order_id: str) -> dict:
+        out = await self._call("/v1.0/api/order/query", {"mchOrderNo": order_id})
+        if out.get("mchOrderNo") and str(out.get("mchOrderNo")) != order_id:
+            raise GatewayError("Gateway returned a different order", transient=True)
+        return self._result(kind, out)
+
+    async def get_transaction_status(self, order_id):
+        return await self._query("payin", order_id)
+
+    async def get_payout_status(self, payout_id):
+        return await self._query("payout", payout_id)
+
+    def verify_webhook(self, method, path, headers, payload):
+        sign = payload.get("sign")
+        if not isinstance(sign, str) or not sign:
+            return False, "missing_signature"
+        if str(payload.get("mchId")) != self.credentials["merchant_no"]:
+            return False, "merchant_mismatch"
+        # callbacks arrive as GET query parameters: every field (including vendor extension fields) is signed
+        return (True, "ok") if hmac.compare_digest(self._sig(payload), sign.upper()) else (False, "bad_signature")
+
+    def webhook_nonce(self, headers, payload):
+        return f"{payload.get('mchOrderNo')}:{payload.get('status')}:{payload.get('payOrderId')}:{payload.get('paySuccessTime')}"
+
+    def process_webhook(self, payload):
+        out = self._result("payin", payload)
+        out["currency"] = "INR"
+        out["failure_reason"] = payload.get("rejectReason") or None
+        return out
+
+    @staticmethod
+    def map_status(kind: str, gateway_status: str | None) -> str | None:
+        return (YLYS_PAYIN_MAP if kind == "payin" else YLYS_PAYOUT_MAP).get(str(gateway_status or ""))
+
+
 def gw_dec(value):
     from decimal import Decimal
     return Decimal(str(value or "0"))
 
 
 PROVIDERS = {"ylpay": YLPayGateway, "astropay": AstroPayGateway, "silkpay": SilkPayGateway, "inpay": InPayGateway,
-             "tarax": TaraXGateway, "hellopay": HelloPayGateway, "rwpaypro": RWPayProGateway, "arunpay": ArunPayGateway}
+             "tarax": TaraXGateway, "hellopay": HelloPayGateway, "rwpaypro": RWPayProGateway, "arunpay": ArunPayGateway,
+             "ylpayys": YLPayYSGateway}
 
 GATEWAY_SEED = [
     {"_id": "gateway_1", "slot": 1, "provider": "ylpay", "name": "YLpay", "user_label": "Ypay", "integrated": True,
@@ -1213,6 +1375,18 @@ GATEWAY_SEED.append(
               "The server IP must be whitelisted by ArunPay. Callbacks arrive as URL query parameters with an empty body "
               "and must be answered with 'success'. The payout, balance and UTR pages were not supplied."})
 
+GATEWAY_SEED.append(
+    {"_id": "gateway_9", "slot": 9, "provider": "ylpayys", "name": "YLpay (ylpayys)", "user_label": "Ypay2", "integrated": True,
+     "docs_url": "https://apifox.com/apidoc/shared-3707cf68-fd2d-4286-8708-889a5087b92a/api-226548639",
+     "default_base_url": "https://api.ylpayys.com",
+     "webhook_path": "/api/webhooks/gateway-9", "payin_methods": ["UPI"], "payout_methods": ["BANK", "UPI"],
+     "default_callback_ips": ["13.232.167.96", "43.204.178.44", "13.207.207.35", "13.207.246.238", "3.108.153.52",
+                              "15.206.138.175", "13.232.110.252"],
+     "notes": "Pay-In (UPI) and Payout (BANK or UPI ID) via https://api.ylpayys.com/v1.0/api/order. Needs the merchant ID "
+              "(10), the merchant key (MD5 signing, uppercase hex) and the channel IDs: collection 3021, payout 3020. "
+              "Amounts are sent in paise. The server IP must be whitelisted by YLpay. Callbacks are GET requests with query "
+              "parameters and must be answered with the plain text SUCCESS. Payouts need the caller IP whitelisted too."})
+
 
 def gateway_amount_error(gw: dict, amount) -> str | None:
     lo, hi = gw.get("amount_min"), gw.get("amount_max")
@@ -1230,13 +1404,13 @@ def credentials_of(gw: dict) -> dict | None:
     prefix = f"GATEWAY_{gw.get('slot')}_"
     enc = gw.get("credentials_enc") or {}
     creds = {k: (decrypt(enc[k]) if enc.get(k) else (os.environ.get(prefix + k.upper()) or "")).strip()
-             for k in ("merchant_no", "api_key", "sign_salt", "base_url", "proxy_url", "callback_pub_key", "channel_no")}
+             for k in ("merchant_no", "api_key", "sign_salt", "base_url", "proxy_url", "callback_pub_key", "channel_no", "channel_no_payout")}
     creds["base_url"] = (creds["base_url"] or gw.get("default_base_url") or "").rstrip("/")
     if gw.get("needs_sign_salt") and not creds["sign_salt"]:
         return None
     if gw.get("provider") == "rwpaypro" and not creds["callback_pub_key"]:
         return None
-    if gw.get("provider") == "arunpay" and not creds["channel_no"]:
+    if gw.get("provider") in ("arunpay", "ylpayys") and not creds["channel_no"]:
         return None
     return creds if creds["merchant_no"] and creds["api_key"] and valid_base_url(creds["base_url"]) else None
 
