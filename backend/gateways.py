@@ -1309,9 +1309,10 @@ class YLPayYSGateway(PaymentGateway):
                    "clientIp": "0.0.0.0", "notifyUrl": notify_url,
                    "userName": beneficiary.get("name") or "",
                    "cardNumber": beneficiary.get("account_no") or "",
-                   "ifscCode": "" if is_upi else (beneficiary.get("ifsc") or ""),
-                   "bankName": "" if is_upi else (beneficiary.get("bank_name") or ""),  # key must be present even when empty
                    "accountType": "upi" if is_upi else "bank"}
+        if not is_upi:  # bank-only fields; for a UPI payout a blank ifscCode is refused ("ifscCode cannot be null.")
+            payload["ifscCode"] = beneficiary.get("ifsc") or ""
+            payload["bankName"] = beneficiary.get("bank_name") or ""
         out = await self._call("/v1.0/api/order/create", payload)
         return {"gateway_order_no": out.get("payOrderId"), "gateway_status": "10", "raw": out}
 

@@ -260,8 +260,9 @@ def test_create_payout_payload_bank_and_upi():
     asyncio.run(gw.create_payout("PO2", "50.00", "INR", upi, "https://games.sinzopy.com/api/webhooks/gateway-9"))
     _, payload = calls[1]
     assert payload["accountType"] == "upi" and payload["cardNumber"] == "asha@okaxis"
-    # bankName must be present as a key even when empty (vendor requires the field)
-    assert "bankName" in payload and payload["bankName"] == "" and payload["ifscCode"] == ""
+    # YLpay refuses a UPI payout whose ifscCode is blank ("ifscCode cannot be null."), so the
+    # bank-only fields are left out entirely rather than sent as empty strings
+    assert "ifscCode" not in payload and "bankName" not in payload
 
 
 def test_payout_channel_defaults_to_3020():
