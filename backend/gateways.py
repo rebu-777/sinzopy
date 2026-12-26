@@ -1426,8 +1426,10 @@ class XfnnnGateway(PaymentGateway):
         raw_status = d.get("status")
         status = "" if raw_status is None else str(raw_status)
         amount_cents = d.get("amount")
-        # realAmount is what the payer actually paid (UPI rounding, e.g. 99.98 for a 100 order);
-        # the docs document no merchant-fee field, so none is reported
+        # amount is the ordered figure and realAmount is what the payer actually paid (the doc's
+        # upiLink shows am=99.98 for a 100 order). apply_gateway_result compares our amount against
+        # result["amount"], so the ordered figure is reported: a paid figure would flag every
+        # rounded payment as a mismatch and freeze it. No merchant-fee field is documented.
         return {"order_id": d.get("outOrderNo"), "gateway_order_no": d.get("outOrderNo"),
                 "gateway_status": status, "status": self.map_status(kind, status),
                 "amount": _ar_rupees(amount_cents) if amount_cents is not None else None,
