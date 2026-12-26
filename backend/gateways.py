@@ -1376,9 +1376,175 @@ def gw_dec(value):
     return Decimal(str(value or "0"))
 
 
+# ---------------------------------------------------------------- xfnnn (openapi.xfnnn.com, HMAC-SHA256 base64, amounts in paise)
+
+# payin: Paying, Success (the query doc lists no failure status; the create error carries the reason)
+XFNNN_PAYIN_MAP = {"PAYING": "PENDING", "SUCCESS": "SUCCESS", "FAILED": "FAILED", "FAILURE": "FAILED",
+                   "CLOSED": "CANCELLED", "EXPIRED": "EXPIRED"}
+# payout: Paying, Success, Failed, Revoke (the callback also spells the failure "Failure")
+XFNNN_PAYOUT_MAP = {"PAYING": "PROCESSING", "SUCCESS": "SUCCESS", "FAILED": "FAILED", "FAILURE": "FAILED",
+                    "REVOKE": "REVERSED", "REVERSED": "REVERSED"}
+
+
+def xfnnn_sign(params: dict, key: str) -> str:
+    """Base64(HMAC-SHA256(ASCII-sorted k=v joined by &, merchant key)); sign, null and empty-string values skipped."""
+    kept = {k: str(v) for k, v in params.items() if k != "sign" and v is not None and str(v) != ""}
+    string_a = "&".join(f"{k}={kept[k]}" for k in sorted(kept))
+    return base64.b64encode(hmac.new(key.encode("utf-8"), string_a.encode("utf-8"), hashlib.sha256).digest()).decode()
+
+
+class XfnnnGateway(PaymentGateway):
+    """xfnnn (merchant.xfnnn.com) open API.
+
+    Every request is a JSON POST to {base_url}/api/v1/openapi/... signed with Base64(HMAC-SHA256).
+    Amounts are integers in paise. Callbacks are POST JSON and must be answered with "success".
+    Payouts are BANK only: the vendor's payout/create requires ifsc, name and account (no UPI ID field).
+    """
+    provider = "xfnnn"
+    payout_methods = ["BANK"]
+    webhook_ack = "success"  # vendor retries up to 3 times unless the body is exactly "success"
+    # no not_found code is documented: 400 is used for every error (bad sign, bad request, missing
+    # order), so treating it as "not found" would fail live orders whenever the key was misconfigured
+    not_found_codes = ()
+
+    def _sig(self, params: dict) -> str:
+        return xfnnn_sign(params, self.credentials["api_key"])
+
+    @staticmethod
+    def _ts() -> int:
+        return int(time.time() * 1000)
+
+    def _http(self):
+        """The HTTP client factory — a seam for tests (httpx.AsyncClient by default)."""
+        return httpx.AsyncClient(timeout=25.0, proxy=self.credentials.get("proxy_url") or None)
+
+    async def _call(self, path: str, payload: dict) -> dict:
+        body = {"merchantId": self.credentials["merchant_no"], **payload, "timestamp": self._ts()}
+        body["sign"] = self._sig(body)
+        try:
+            async with self._http() as http:
+                resp = await http.post(self.credentials["base_url"].rstrip("/") + path, json=body,
+                                       headers={"Content-Type": "application/json; charset=UTF-8"})
+        except (httpx.TimeoutException, httpx.NetworkError, httpx.ProxyError) as exc:
+            raise GatewayError(f"Gateway unreachable: {exc.__class__.__name__}", transient=True)
+        try:
+            out = resp.json()
+        except ValueError:
+            raise GatewayError(f"Gateway returned HTTP {resp.status_code} with a non-JSON body",
+                               code=resp.status_code, transient=resp.status_code >= 500)
+        if not isinstance(out, dict):
+            raise GatewayError("Gateway returned an unexpected response", transient=True)
+        code = out.get("code")
+        if str(code) != "200":
+            # code 400 covers both a definite refusal (bad request, bad sign) and a missing order;
+            # a missing code on a 5xx is retryable
+            raise GatewayError(str(out.get("msg") or "Gateway error"), code=code,
+                               transient=code is None and resp.status_code >= 500)
+        data = out.get("data")
+        return data if isinstance(data, dict) else {}
+
+    @staticmethod
+    def _vpa(value) -> str | None:
+        """A VPA, either bare ("name@bank") or as `pa=` inside a `upi://pay?...` intent."""
+        if not isinstance(value, str):
+            return None
+        v = value.strip()
+        if v.lower().startswith("upi://"):
+            return (parse_qs(urlparse(v).query).get("pa") or [None])[0] or None
+        return v if "@" in v and " " not in v and "://" not in v and len(v) <= 100 else None
+
+    def _result(self, kind: str, d: dict) -> dict:
+        raw_status = d.get("status")
+        status = "" if raw_status is None else str(raw_status)
+        amount_cents = d.get("amount")
+        # realAmount is what the payer actually paid (UPI rounding, e.g. 99.98 for a 100 order);
+        # the docs document no merchant-fee field, so none is reported
+        return {"order_id": d.get("outOrderNo"), "gateway_order_no": d.get("outOrderNo"),
+                "gateway_status": status, "status": self.map_status(kind, status),
+                "amount": _ar_rupees(amount_cents) if amount_cents is not None else None,
+                "utr": str(d["utr"]) if d.get("utr") not in (None, "") else None,
+                "payee_upi": self._vpa(d.get("upi")) or self._vpa(d.get("upiLink")), "raw": d}
+
+    async def get_balance(self) -> dict:
+        d = await self._call("/api/v1/openapi/balance", {})
+        cents = d.get("availBalance", d.get("balance"))
+        if isinstance(cents, bool) or not isinstance(cents, (int, float, str)):
+            raise GatewayError("Gateway returned an unexpected balance", transient=True)
+        try:
+            available = gw_dec(_ar_rupees(cents))
+            total = gw_dec(_ar_rupees(d.get("balance", cents)))
+        except Exception:
+            raise GatewayError("Gateway returned an unexpected balance", transient=True)
+        frozen = total - available
+        return {"balances": [{"currency": "INR", "balance": f"{total:.2f}", "availableBalance": f"{available:.2f}",
+                              "frozenBalance": f"{frozen if frozen > 0 else gw_dec(0):.2f}"}]}
+
+    async def create_payin(self, order_id, amount, currency, notify_url, return_url, customer=None):
+        payload = {"outOrderNo": order_id, "amount": _ar_cents(amount)}
+        if notify_url:
+            payload["notifyUrl"] = notify_url
+        if return_url:
+            payload["returnUrl"] = return_url
+        d = await self._call("/api/v1/openapi/payin/create", payload)
+        pay_url = d.get("payUrl") if isinstance(d.get("payUrl"), str) else None
+        return {"gateway_order_no": d.get("outOrderNo") or order_id, "gateway_status": "PAYING",
+                "status": "INITIATED", "pay_url": pay_url,
+                "payee_upi": self._vpa(d.get("upi")) or self._vpa(d.get("upiLink")), "raw": d}
+
+    async def get_transaction_status(self, order_id):
+        d = await self._call("/api/v1/openapi/payin/query", {"outOrderNo": order_id})
+        if d.get("outOrderNo") and str(d["outOrderNo"]) != order_id:
+            raise GatewayError("Gateway returned a different order", transient=True)
+        return self._result("payin", d)
+
+    async def create_payout(self, payout_id, amount, currency, beneficiary, notify_url):
+        if beneficiary.get("method") == "UPI":
+            raise GatewayError("xfnnn supports BANK payouts only (no UPI ID field in the payout API)")
+        payload = {"outOrderNo": payout_id, "ifsc": (beneficiary.get("ifsc") or "").strip().upper(),
+                   "name": beneficiary.get("name") or "", "account": beneficiary.get("account_no") or "",
+                   "amount": _ar_cents(amount)}
+        if notify_url:
+            payload["notifyUrl"] = notify_url
+        d = await self._call("/api/v1/openapi/payout/create", payload)
+        return {"gateway_order_no": d.get("outOrderNo") or payout_id, "gateway_status": "PAYING", "raw": d}
+
+    async def get_payout_status(self, payout_id):
+        d = await self._call("/api/v1/openapi/payout/query", {"outOrderNo": payout_id})
+        if d.get("outOrderNo") and str(d["outOrderNo"]) != payout_id:
+            raise GatewayError("Gateway returned a different order", transient=True)
+        return self._result("payout", d)
+
+    def verify_webhook(self, method, path, headers, payload):
+        sign = payload.get("sign")
+        if not isinstance(sign, str) or not sign:
+            return False, "missing_signature"
+        if str(payload.get("merchantId")) != str(self.credentials["merchant_no"]):
+            return False, "merchant_mismatch"
+        return (True, "ok") if hmac.compare_digest(self._sig(payload), sign) else (False, "bad_signature")
+
+    def webhook_nonce(self, headers, payload):
+        # identity of the order state, NOT the status label: the vendor spells a failed payout both
+        # "Failed" (query) and "Failure" (callback), so a retried callback with a different spelling
+        # must still dedupe. utr is set on success; until then the outOrderNo+status pair stands.
+        return f"{payload.get('outOrderNo')}:{payload.get('utr') or payload.get('status')}"
+
+    def process_webhook(self, payload):
+        # the callback carries no kind; _handle_webhook infers it from the order id prefix (PI/PO),
+        # so the raw status is mapped once the kind is known. We still confirm by a signed query
+        # so a replayed or spoofed callback cannot flip a transaction by itself.
+        out = self._result("payin", payload)  # placeholder; overwritten by map_status in _handle_webhook
+        out["confirm_by_query"] = True
+        return out
+
+    @staticmethod
+    def map_status(kind: str, gateway_status: str | None) -> str | None:
+        table = XFNNN_PAYIN_MAP if kind == "payin" else XFNNN_PAYOUT_MAP
+        return table.get(str(gateway_status or "").strip().upper())
+
+
 PROVIDERS = {"ylpay": YLPayGateway, "astropay": AstroPayGateway, "silkpay": SilkPayGateway, "inpay": InPayGateway,
              "tarax": TaraXGateway, "hellopay": HelloPayGateway, "rwpaypro": RWPayProGateway, "arunpay": ArunPayGateway,
-             "ylpayys": YLPayYSGateway}
+             "ylpayys": YLPayYSGateway, "xfnnn": XfnnnGateway}
 
 GATEWAY_SEED = [
     {"_id": "gateway_1", "slot": 1, "provider": "ylpay", "name": "YLpay", "user_label": "Ypay", "integrated": True,
@@ -1445,6 +1611,18 @@ GATEWAY_SEED.append(
               "(10), the merchant key (MD5 signing, uppercase hex) and the channel IDs: collection 3021, payout 3020. "
               "Amounts are sent in paise. The server IP must be whitelisted by YLpay. Callbacks are GET requests with query "
               "parameters and must be answered with the plain text SUCCESS. Payouts need the caller IP whitelisted too."})
+
+
+GATEWAY_SEED.append(
+    {"_id": "gateway_10", "slot": 10, "provider": "xfnnn", "name": "xfnnn (openapi)", "user_label": "Xpay",
+     "integrated": True,
+     "docs_url": "https://showdoc.xfnnn.com", "default_base_url": "https://openapi.xfnnn.com",
+     "webhook_path": "/api/webhooks/gateway-10", "payin_methods": ["UPI"], "payout_methods": ["BANK"],
+     "notes": "Pay-In (UPI) and Payout (BANK account + IFSC) via https://openapi.xfnnn.com/api/v1/openapi. "
+              "Needs the merchant ID and the merchant key (signing: Base64(HMAC-SHA256) over ASCII-sorted k=v). "
+              "Amounts are sent in paise. The server IP must be whitelisted by xfnnn. Callbacks are POST JSON "
+              "and must be answered with the plain text success; the vendor retries up to 3 times. Payouts are "
+              "BANK only: the payout API has no UPI ID field. The merchant console is https://merchant.xfnnn.com."})
 
 
 def gateway_amount_error(gw: dict, amount) -> str | None:
