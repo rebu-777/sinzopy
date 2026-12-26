@@ -289,3 +289,9 @@ async def webhook_gateway_10(request: Request):
 @router.post("/webhooks/gateway-8")
 async def webhook_gateway_8(request: Request):
     return await _handle_webhook("gateway_8", request)
+
+
+@router.post("/webhooks/gateway-11")
+async def webhook_gateway_11(request: Request):
+    # AmberPay sends collect and payout notifications as POST JSON and expects the body "success"
+    return await _handle_webhook("gateway_11", request)

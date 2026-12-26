@@ -678,6 +678,164 @@ class TaraXGateway(PaymentGateway):
         return (TX_PAYIN_MAP if kind == "payin" else TX_PAYOUT_MAP).get(str(gateway_status or ""))
 
 
+# ---------------------------------------------------------------- AmberPay (in-open.amberpay.in)
+
+AP_PAYIN_MAP = {"PENDING": "PENDING", "UNPAID": "PENDING", "SUCCESS": "SUCCESS", "AMOUNT_MISMATCH": "SUCCESS",
+                "FAILED": "FAILED", "EXPIRED": "EXPIRED"}
+AP_PAYOUT_MAP = {"CREATED": "PROCESSING", "PENDING": "PROCESSING", "PROCESSING": "PROCESSING", "SUCCESS": "SUCCESS",
+                 "FAILED": "FAILED", "RETURNED": "FAILED"}
+
+
+def amberpay_sign(method: str, path: str, timestamp: str, nonce: str, raw_body: bytes, key: str) -> str:
+    """Lowercase hex HMAC-SHA256 over METHOD\\nPATH\\nTIMESTAMP\\nNONCE\\nSHA256_HEX(rawBody) (no trailing newline)."""
+    canonical = "\n".join([method.upper(), path, timestamp, nonce, hashlib.sha256(raw_body).hexdigest()])
+    return hmac.new(key.encode("utf-8"), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _ap_nonce() -> str:
+    """16 random bytes as 32 hex characters: inside the vendor's 8-64 limit, and only [0-9a-f]."""
+    return secrets.token_hex(16)
+
+
+class AmberPayGateway(PaymentGateway):
+    """AmberPay (in-open.amberpay.in) open API.
+
+    Every request is a JSON POST signed with lowercase-hex HMAC-SHA256 over five lines
+    (method, path, timestamp, nonce, SHA256 of the exact body bytes). One API key serves both
+    modes: AmberPay switches the merchant between integration (test orders, test balance) and
+    production. Amounts are integers in paise. Collect and payout queries share /v1/order/query
+    and are told apart by "kind". Payouts are BANK only: the payout API takes ifsc/holder/cardNo
+    and has no UPI ID field.
+    """
+    provider = "amberpay"
+    payout_methods = ["BANK"]
+    webhook_ack = "success"  # the platform compares the stripped body to its configured ack text
+    raw_body: bytes = b""
+
+    def _http(self):
+        """The HTTP client factory — a seam for tests (httpx.AsyncClient by default)."""
+        return httpx.AsyncClient(timeout=25.0, proxy=self.credentials.get("proxy_url") or None)
+
+    async def _call(self, path: str, payload: dict) -> dict:
+        raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        ts, nonce = str(int(time.time())), _ap_nonce()
+        headers = {"Merchant-No": self.credentials["merchant_no"], "Timestamp": ts, "Nonce": nonce,
+                   "Signature": amberpay_sign("POST", path, ts, nonce, raw, self.credentials["api_key"]),
+                   # must start with application/json, else the platform answers BAD_REQUEST
+                   "Content-Type": "application/json; charset=UTF-8"}
+        try:
+            async with self._http() as http:
+                resp = await http.post(self.credentials["base_url"].rstrip("/") + path, headers=headers, content=raw)
+        except (httpx.TimeoutException, httpx.NetworkError, httpx.ProxyError) as exc:
+            raise GatewayError(f"Gateway unreachable: {exc.__class__.__name__}", transient=True)
+        try:
+            out = resp.json()
+        except ValueError:
+            raise GatewayError(f"Gateway returned HTTP {resp.status_code} with a non-JSON body",
+                               code=resp.status_code, transient=resp.status_code >= 500)
+        if not isinstance(out, dict):
+            raise GatewayError("Gateway returned an unexpected response", transient=True)
+        code = str(out.get("code")) if out.get("code") is not None else None
+        if code != "OK" or not isinstance(out.get("data"), dict):
+            msg = str(out.get("message") or "Gateway error")
+            # Each of these has one obvious cause, so say it plainly: the raw vendor text would
+            # leave the admin guessing what to change in Configure.
+            if code == "UNAUTHORIZED":
+                msg = "AmberPay rejected the merchant number or the signature: check the Merchant ID and API key"
+            elif code == "IP_NOT_ALLOWED":
+                msg = "Server IP is not on the AmberPay whitelist"
+            elif code == "TIMESTAMP_EXPIRED":
+                msg = "The server clock is more than 300 seconds away from AmberPay's"
+            elif code == "MERCHANT_DISABLED":
+                msg = "The AmberPay merchant is disabled"
+            elif code == "BALANCE_NOT_FOUND":
+                msg = "The AmberPay test account has not been opened yet"
+            elif code == "MODE_FORBIDDEN":
+                msg = "This call only works while the AmberPay merchant is in integration mode"
+            elif code == "order_finished":
+                msg = "This order number has already finished at AmberPay"
+            # 5xx or SYSTEM_BUSY: the outcome is unknown, so the caller verifies instead of failing.
+            # NONCE_REPLAYED is retryable too: the next attempt draws a fresh nonce.
+            transient = resp.status_code >= 500 or code in ("SYSTEM_BUSY", "NONCE_REPLAYED")
+            raise GatewayError(msg, code=code, transient=transient)
+        return out["data"]
+
+    @staticmethod
+    def _utr(value) -> str | None:
+        return str(value) if value not in (None, "") else None
+
+    def _result(self, kind: str, d: dict) -> dict:
+        raw_status = d.get("status")
+        status = "" if raw_status is None else str(raw_status)
+        # A collect reports paidAmount (what the payer actually sent) and the ordered amount.
+        # The ordered figure is what apply_gateway_result compares against, so it is what we
+        # report; AMOUNT_MISMATCH is already AmberPay's own signal that the two differ.
+        cents = d.get("amount")
+        return {"order_id": d.get("merchantOrderNo"), "gateway_order_no": d.get("platformOrderNo"),
+                "gateway_status": status, "status": self.map_status(kind, status),
+                "amount": _ar_rupees(cents) if cents is not None else None, "utr": self._utr(d.get("utr")),
+                "payee_upi": d.get("upi") or None, "currency": d.get("currency"), "raw": d}
+
+    async def get_balance(self) -> dict:
+        d = await self._call("/v1/balance/query", {})
+        return {"mode": d.get("mode"), "balances": [{"currency": "INR", "balance": _ar_rupees(d.get("balance")),
+                                                     "availableBalance": _ar_rupees(d.get("available")),
+                                                     "frozenBalance": _ar_rupees(d.get("frozen"))}]}
+
+    async def create_payin(self, order_id, amount, currency, notify_url, return_url, customer=None):
+        body = {"merchantOrderNo": order_id, "amount": _ar_cents(amount), "notifyUrl": notify_url}
+        if return_url:
+            body["returnUrl"] = return_url
+        # The merchant order number is AmberPay's idempotency key: a replayed create answers with
+        # the original body (plus Idempotent-Replayed), so a timed-out attempt must keep the id.
+        d = await self._call("/v1/collect/create", body)
+        return {"gateway_order_no": d.get("platformOrderNo"), "gateway_status": d.get("status"),
+                "status": self.map_status("payin", d.get("status")) or "INITIATED",
+                "pay_url": d.get("cashierUrl") or None, "payee_upi": d.get("upi") or None, "raw": d}
+
+    async def create_payout(self, payout_id, amount, currency, beneficiary, notify_url):
+        d = await self._call("/v1/payout/create", {
+            "merchantOrderNo": payout_id, "amount": _ar_cents(amount), "ifsc": beneficiary["ifsc"],
+            "holder": str(beneficiary["name"]).strip()[:64], "cardNo": beneficiary["account_no"], "notifyUrl": notify_url})
+        return {"gateway_order_no": d.get("platformOrderNo"), "gateway_status": d.get("status"),
+                "status": self.map_status("payout", d.get("status")) or "INITIATED", "raw": d}
+
+    async def get_transaction_status(self, order_id):
+        return self._result("payin", await self._call("/v1/order/query", {"kind": "collect", "merchantOrderNo": order_id}))
+
+    async def get_payout_status(self, payout_id):
+        return self._result("payout", await self._call("/v1/order/query", {"kind": "payout", "merchantOrderNo": payout_id}))
+
+    def verify_webhook(self, method, path, headers, payload):
+        h = {k.lower(): v for k, v in headers.items()}
+        ts, nonce, sign = h.get("timestamp", ""), h.get("nonce", ""), h.get("signature", "")
+        if not ts or not nonce or not sign or not payload.get("merchantOrderNo"):
+            return False, "missing_auth_headers"
+        if h.get("merchant-no") != self.credentials["merchant_no"] or str(payload.get("merchantNo")) != self.credentials["merchant_no"]:
+            return False, "merchant_mismatch"
+        if not ts.isdigit() or len(ts) > 12 or abs(int(time.time()) - int(ts)) > SIGN_TOLERANCE:
+            return False, "timestamp_out_of_window"
+        expected = amberpay_sign(method, path, ts, nonce, self.raw_body, self.credentials["api_key"])
+        return (True, "ok") if hmac.compare_digest(expected, sign) else (False, "bad_signature")
+
+    def webhook_nonce(self, headers, payload):
+        # platformOrderNo:status plus the vendor nonce. The nonce alone cannot dedupe: AmberPay
+        # may legitimately send two callbacks for one order (an AMOUNT_MISMATCH then SUCCESS).
+        nonce = {k.lower(): v for k, v in headers.items()}.get("nonce")
+        return f"{payload.get('platformOrderNo')}:{payload.get('status')}:{nonce}"
+
+    def process_webhook(self, payload):
+        kind = "payout" if payload.get("kind") == "payout" else "payin"
+        out = self._result(kind, payload)
+        out.pop("status")
+        out.pop("raw")
+        return out
+
+    @staticmethod
+    def map_status(kind: str, gateway_status: str | None) -> str | None:
+        return (AP_PAYIN_MAP if kind == "payin" else AP_PAYOUT_MAP).get(str(gateway_status or ""))
+
+
 # ---------------------------------------------------------------- HelloPay (api.hellopay.money)
 
 HP_PAYIN_MAP = {"1": "PENDING", "100": "SUCCESS", "99": "FAILED", "101": "EXPIRED"}
@@ -1546,7 +1704,7 @@ class XfnnnGateway(PaymentGateway):
 
 PROVIDERS = {"ylpay": YLPayGateway, "astropay": AstroPayGateway, "silkpay": SilkPayGateway, "inpay": InPayGateway,
              "tarax": TaraXGateway, "hellopay": HelloPayGateway, "rwpaypro": RWPayProGateway, "arunpay": ArunPayGateway,
-             "ylpayys": YLPayYSGateway, "xfnnn": XfnnnGateway}
+             "ylpayys": YLPayYSGateway, "xfnnn": XfnnnGateway, "amberpay": AmberPayGateway}
 
 GATEWAY_SEED = [
     {"_id": "gateway_1", "slot": 1, "provider": "ylpay", "name": "YLpay", "user_label": "Ypay", "integrated": True,
@@ -1625,6 +1783,21 @@ GATEWAY_SEED.append(
               "Amounts are sent in paise. The server IP must be whitelisted by xfnnn. Callbacks are POST JSON "
               "and must be answered with the plain text success; the vendor retries up to 3 times. Payouts are "
               "BANK only: the payout API has no UPI ID field. The merchant console is https://merchant.xfnnn.com."})
+
+
+GATEWAY_SEED.append(
+    {"_id": "gateway_11", "slot": 11, "provider": "amberpay", "name": "AmberPay", "user_label": "Apay2",
+     "integrated": True,
+     "docs_url": "https://in-open.amberpay.in/?service=ark", "default_base_url": "https://in-open.amberpay.in",
+     "webhook_path": "/api/webhooks/gateway-11", "payin_methods": ["UPI"], "payout_methods": ["BANK"],
+     "default_callback_ips": ["13.206.175.102"],
+     "notes": "Pay-In (UPI) and Payout (BANK account + IFSC) via https://in-open.amberpay.in. Needs the merchant "
+              "number (Merchant-No) and the API key (signing: lowercase-hex HMAC-SHA256 over "
+              "method\\npath\\ntimestamp\\nnonce\\nSHA256(body)). Amounts are sent in paise. The server IP must be "
+              "whitelisted by AmberPay and callbacks are accepted only from the listed callback IPs. Callbacks are "
+              "POST JSON and must be answered with the plain text success. One API key for both modes: AmberPay "
+              "switches the merchant between integration (test orders and test balance) and production. Payouts are "
+              "BANK only: the payout API has no UPI ID field. The merchant console is https://in-console.amberpay.in/."})
 
 
 def gateway_amount_error(gw: dict, amount) -> str | None:
