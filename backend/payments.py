@@ -280,6 +280,12 @@ async def webhook_gateway_7(request: Request):
     return await _handle_webhook("gateway_7", request)
 
 
+@router.post("/webhooks/gateway-10")
+async def webhook_gateway_10(request: Request):
+    # xfnnn sends payment and payout notifications as POST JSON and expects the body "success"
+    return await _handle_webhook("gateway_10", request)
+
+
 @router.post("/webhooks/gateway-8")
 async def webhook_gateway_8(request: Request):
     return await _handle_webhook("gateway_8", request)
