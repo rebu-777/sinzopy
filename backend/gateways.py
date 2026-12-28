@@ -1109,9 +1109,17 @@ class RWPayProGateway(PaymentGateway):
             raise GatewayError("Gateway returned an unexpected response", transient=True)
         # the failure code lives in `msg` (e.g. AO-000105) and its explanation in `data`
         if str(out.get("code")) != "200":
-            msg = str(out.get("msg") or "Gateway error")
-            raise GatewayError(msg, code=msg, data=out.get("data"), transient=resp.status_code >= 500)
+            raise self._error(out, resp.status_code)
         return out.get("data") or {}
+
+    @staticmethod
+    def _error(out: dict, status_code: int) -> GatewayError:
+        """Keep the code in `.code` (not_found_codes match on it) and show the vendor's reason too:
+        `msg` is only "SV-000000"; the human-readable cause is the plain string in `data`."""
+        msg = str(out.get("msg") or "Gateway error")
+        detail = out.get("data")
+        message = f"{msg}: {detail}" if isinstance(detail, str) and detail.strip() else msg
+        return GatewayError(message, code=msg, data=detail, transient=status_code >= 500)
 
     def _signed(self, order_id: str, amount: str, action: str, extra: dict) -> dict:
         stamp, nonce = str(int(time.time() * 1000)), rw_nonce()
