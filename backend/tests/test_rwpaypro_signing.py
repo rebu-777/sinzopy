@@ -162,6 +162,29 @@ def test_create_payout_hides_contact_but_keeps_destination():
     assert "real@holder.com" not in str(sent) and "9876543210" not in str(sent)
     # ...but the money destination and holder name are untouched
     assert (sent["account"], sent["ifsc"], sent["name"]) == (bene["account_no"], bene["ifsc"], "Real Holder")
+    # a BANK payout mirrors doc04's example: vpa empty, no stray type
+    assert (sent["type"], sent["vpa"]) == ("BANK", "")
+
+
+def test_create_upi_payout_sends_vpa_and_no_bank_fields():
+    import asyncio
+
+    gw = gateway(keypair())
+    sent = {}
+
+    async def capture(path, payload):
+        sent.update(payload)
+        return {"order_no": "G3", "status": "1"}
+
+    gw._call = capture
+    bene = {"name": "Raja Shppp", "method": "UPI", "account_no": "8453735592@airtel"}
+    ident = _rw_identity("PO2")
+    asyncio.run(gw.create_payout("PO2", "300", "INR", bene, "https://pay.example.test/cb"))
+    # doc04: vpa is required for UPI, account/ifsc are "required when type=BANK" - omit them
+    assert (sent["type"], sent["vpa"], sent["name"]) == ("UPI", "8453735592@airtel", "Raja Shppp")
+    assert "account" not in sent and "ifsc" not in sent
+    assert (sent["email"], sent["phone"]) == (ident["email"], ident["phone"])
+    assert sent["order_amount"] == "300"
 
 
 def test_failure_message_shows_the_vendor_reason():

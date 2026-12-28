@@ -1166,11 +1166,14 @@ class RWPayProGateway(PaymentGateway):
         # goes and the bank checks the holder name against the account.
         ident = _rw_identity(payout_id)
         upi = beneficiary.get("method") == "UPI"
+        # doc04 marks account/ifsc as bank-only fields ("required when type=BANK")
+        # and its BANK example sends "vpa": "". The UPI payout that was refused
+        # ("SV-000000: Policy configuration exception") sent account and ifsc as
+        # empty strings, so leave the other type's fields out of the body.
+        dest = {"type": "UPI", "vpa": beneficiary["account_no"]} if upi else {
+            "type": "BANK", "vpa": "", "account": beneficiary["account_no"], "ifsc": beneficiary["ifsc"]}
         d = await self._call("/open/nax/payout", self._signed(payout_id, _rw_amount(amount), "payout", {
-            "type": "UPI" if upi else "BANK",
-            "vpa": beneficiary["account_no"] if upi else "",
-            "account": "" if upi else beneficiary["account_no"],
-            "ifsc": "" if upi else beneficiary["ifsc"],
+            **dest,
             "name": _rw_name(beneficiary.get("name"), "Beneficiary"), "email": ident["email"], "phone": ident["phone"],
             "notify_url": notify_url}))
         return {"gateway_order_no": d.get("order_no"), "gateway_status": str(d.get("status") or "1"),

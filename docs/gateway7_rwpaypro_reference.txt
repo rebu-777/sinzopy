@@ -42,6 +42,17 @@ Pay-in response
   data.pay_url_H5      hosted H5 checkout page  <- used as the payment URL
   data.order_amount    float
 
+Payout request body (doc04 example is BANK only)
+  type, vpa, account, ifsc, name, email, phone, notify_url (+ the signed fields above)
+  doc04's example sends "type": "BANK", "vpa": "", account, ifsc. It does not document a UPI
+  example; account/ifsc are "required when type=BANK", vpa is "required when type=UPI".
+  We therefore send only the chosen type's destination fields: UPI -> type + vpa;
+  BANK -> type + vpa:"" + account + ifsc. Blank account/ifsc on a UPI payout was answered with
+  "SV-000000: Policy configuration exception"; the same message also appears when the vendor's
+  policy engine refuses the order itself (amount band / channel not enabled), which is not
+  documented in the PDF - ask RWPayPro support with the exact request if it persists.
+  Verify the VPA handle before retrying: "@mairtel" is not a valid handle, the Airtel one is "@airtel".
+
 Status codes (callback and payout query)
   0 pending | 1 processing | 2 success | 3 failed | 4 exception/rejected | 5 cancelled
   Pay-in query (doc07) documents 1/2/3/4; the pay-in callback (doc05) documents 0/1/2/3/5.
