@@ -164,6 +164,18 @@ def test_create_payout_hides_contact_but_keeps_destination():
     assert (sent["account"], sent["ifsc"], sent["name"]) == (bene["account_no"], bene["ifsc"], "Real Holder")
 
 
+def test_failure_message_shows_the_vendor_reason():
+    # RWPayPro replies {"code":500,"msg":"SV-000000","data":"Policy configuration exception"}:
+    # the code stays in `.code` (AO-000105 lookups depend on it) and the reason is in the message.
+    exc = RWPayProGateway._error({"code": 500, "msg": "SV-000000", "data": "Policy configuration exception"}, 200)
+    assert exc.code == "SV-000000"
+    assert exc.message == "SV-000000: Policy configuration exception"
+    assert exc.data == "Policy configuration exception"
+    # no explanation string -> code alone
+    bare = RWPayProGateway._error({"code": 500, "msg": "AO-000105", "data": {"x": 1}}, 200)
+    assert bare.message == "AO-000105" and bare.code == "AO-000105"
+
+
 def test_vpa_comes_from_the_upi_deep_link():
     # RWPayPro has no payee_upi field: the collection VPA is only in data.pay_url (upi://pay?pa=...)
     from gateways import _rw_vpa
