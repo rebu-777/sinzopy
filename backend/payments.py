@@ -1,4 +1,5 @@
 from fastapi.responses import RedirectResponse
+from urllib.parse import parse_qs
 import logging
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
@@ -151,6 +152,11 @@ def _ack(ack: str):
     return Response(ack, media_type="application/json") if ack.startswith("{") else PlainTextResponse(ack)
 
 
+def _form_payload(raw: bytes) -> dict:
+    """Decode an application/x-www-form-urlencoded body the way the sender built it (last value wins)."""
+    return {k: v[-1] for k, v in parse_qs(raw.decode("utf-8", "replace"), keep_blank_values=True).items()}
+
+
 async def _handle_webhook(slot_id: str, request: Request):
     raw = await request.body()
     headers = dict(request.headers)
@@ -169,10 +175,15 @@ async def _handle_webhook(slot_id: str, request: Request):
         if not isinstance(payload, dict):
             raise ValueError
     except ValueError:
-        # some gateways (ArunPay) POST an empty body and put every parameter in the query string
-        payload = dict(request.query_params)
+        is_form = "application/x-www-form-urlencoded" in (request.headers.get("content-type") or "").lower()
+        if is_form and raw:
+            # CollaPay POSTs its signed notification as a form body
+            payload = _form_payload(raw)
+        else:
+            # some gateways (ArunPay) POST an empty body and put every parameter in the query string
+            payload = dict(request.query_params)
         if payload:
-            event["raw_body"] = request.url.query[:10000]
+            event["raw_body"] = raw.decode("utf-8", "replace")[:10000] if is_form else request.url.query[:10000]
         else:
             event["result"] = "invalid_json"
             await db.webhook_events.insert_one(event)
@@ -295,3 +306,9 @@ async def webhook_gateway_8(request: Request):
 async def webhook_gateway_11(request: Request):
     # AmberPay sends collect and payout notifications as POST JSON and expects the body "success"
     return await _handle_webhook("gateway_11", request)
+
+
+@router.post("/webhooks/gateway-12")
+async def webhook_gateway_12(request: Request):
+    # CollaPay sends collect and payout notifications as POST form-urlencoded and expects the body "success"
+    return await _handle_webhook("gateway_12", request)

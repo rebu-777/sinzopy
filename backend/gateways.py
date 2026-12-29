@@ -1046,7 +1046,7 @@ def _rw_phone(value) -> str:
     return digits
 
 
-# Payer identities RWPayPro sees instead of our users' details. Only the
+# Payer identities RWPayPro and CollaPay see instead of our users' details. Only the
 # gateway's own checkout form uses them; nothing is ever delivered to them.
 _RW_FIRST = ("Aarav", "Vivaan", "Aditya", "Rohan", "Arjun", "Karthik", "Rahul", "Siddharth",
              "Ananya", "Priya", "Ishita", "Neha", "Kavya", "Meera", "Vikram", "Pooja", "Nikhil", "Amit")
@@ -1713,9 +1713,199 @@ class XfnnnGateway(PaymentGateway):
         return table.get(str(gateway_status or "").strip().upper())
 
 
+# ---------------------------------------------------------------- CollaPay (api.collapay.cc, MD5 sign, amounts in rupees)
+
+CP_PAYIN_MAP = {"1": "SUCCESS", "-1": "PENDING", "2": "FAILED"}
+CP_PAYOUT_MAP = {"1": "SUCCESS", "-1": "PROCESSING", "2": "FAILED"}
+CP_ERRORS = {"1004": "Server IP is not on the CollaPay whitelist",
+             "2001": "CollaPay balance is insufficient",
+             "2002": "Amount is outside the pay-in limit set for this merchant",
+             "2003": "This CollaPay merchant has no pay-in authority (or no channel is open)",
+             "3001": "This order number already exists at CollaPay",
+             "3003": "Amount is outside the payout limit set for this merchant",
+             "3005": "This CollaPay merchant has no payout authority",
+             "3006": "The CollaPay payout channel is closed",
+             "10400": "Order not found"}
+
+
+def collapay_sign(params: dict, key: str) -> str:
+    """32-char lowercase MD5 of the ASCII-sorted `k=v` pairs joined by `&`, plus `&key=<apiSecret>`.
+
+    `sign` itself, null/empty values and objects/arrays are skipped; values are used as the raw
+    strings they were sent/received as (amounts and times are never re-formatted).
+    """
+    kept = {k: str(v) for k, v in params.items()
+            if k != "sign" and v is not None and not isinstance(v, (dict, list)) and str(v) != ""}
+    raw = "&".join(f"{k}={kept[k]}" for k in sorted(kept)) + "&key=" + key
+    return hashlib.md5(raw.encode("utf-8")).hexdigest().lower()
+
+
+class CollaPayGateway(PaymentGateway):
+    """CollaPay (api.collapay.cc) merchant API.
+
+    Every request is a JSON POST to {base_url}/api/... carrying app_id (the merchant apiKey) and
+    sign = collapay_sign over the request fields. Amounts are rupee strings ("100" / "100.00");
+    payouts must be whole rupees. Callbacks are POST application/x-www-form-urlencoded signed with
+    the same rule and must be answered with the plain text "success". Pay-in orders return only a
+    hosted checkout link (no trade_no); the platform order number is learnt from the first query or
+    callback. Payout responses are signed in data.sign and are checked before being trusted.
+    """
+    provider = "collapay"
+    payout_methods = ["BANK", "UPI"]
+    webhook_ack = "success"  # the platform retries unless the body is exactly lowercase "success"
+    # only the payout query has its own not-found code; the pay-in query answers 400 "订单不存在"
+    # with the same code it uses for a bad signature, so 400 must never mean "not found"
+    not_found_codes = ("10400",)
+
+    def _sig(self, params: dict) -> str:
+        return collapay_sign(params, self.credentials["api_key"])
+
+    def _http(self):
+        """The HTTP client factory — a seam for tests (httpx.AsyncClient by default)."""
+        return httpx.AsyncClient(timeout=25.0, proxy=self.credentials.get("proxy_url") or None)
+
+    async def _call(self, path: str, payload: dict) -> dict:
+        body = {"app_id": self.credentials["merchant_no"], **payload}
+        body["sign"] = self._sig(body)
+        try:
+            async with self._http() as http:
+                resp = await http.post(self.credentials["base_url"].rstrip("/") + path, json=body,
+                                       headers={"Content-Type": "application/json; charset=UTF-8"})
+        except (httpx.TimeoutException, httpx.NetworkError, httpx.ProxyError) as exc:
+            raise GatewayError(f"Gateway unreachable: {exc.__class__.__name__}", transient=True)
+        try:
+            out = resp.json()
+        except ValueError:
+            raise GatewayError(f"Gateway returned HTTP {resp.status_code} with a non-JSON body",
+                               code=resp.status_code, transient=resp.status_code >= 500)
+        if not isinstance(out, dict):
+            raise GatewayError("Gateway returned an unexpected response", transient=True)
+        code = str(out.get("code")) if out.get("code") is not None else None
+        if code != "200":
+            msg = str(out.get("message") or "Gateway error")
+            if code == "400" and "签名" in msg:
+                msg = "CollaPay rejected the signature: check the Merchant ID (app_id) and the Merchant secret"
+            elif code in CP_ERRORS:
+                msg = CP_ERRORS[code]
+            # 500 = system exception and 3001 = duplicate order number: the outcome is unknown, so
+            # the caller keeps the transaction open and verifies it by query instead of failing it
+            raise GatewayError(msg, code=code, transient=code in ("500", "3001") or (code is None and resp.status_code >= 500))
+        data = out.get("data")
+        return data if isinstance(data, dict) else {}
+
+    @staticmethod
+    def _payout_utr(status: str, message) -> tuple[str | None, str | None]:
+        """Payouts report the UTR in `message` on success and the failure reason otherwise ("-" = none)."""
+        text = str(message).strip() if message not in (None, "") else ""
+        if status == "1":
+            return (text if re.fullmatch(r"\d{12}", text) else None), None
+        return None, (text if text and text != "-" else None)
+
+    def _result(self, kind: str, d: dict) -> dict:
+        status = "" if d.get("trade_status") is None else str(d.get("trade_status"))
+        utr = str(d["utr"]) if d.get("utr") not in (None, "") else None
+        reason = None
+        if kind == "payout":
+            utr, reason = self._payout_utr(status, d.get("message"))
+        out = {"order_id": d.get("out_trade_no"), "gateway_order_no": d.get("trade_no"),
+               "gateway_status": status, "status": self.map_status(kind, status),
+               # the ordered figure (not real_amount): apply_gateway_result compares it with ours
+               "amount": d.get("amount"), "utr": utr, "raw": d}
+        if reason:
+            out["failure_reason"] = reason
+        return out
+
+    async def get_balance(self) -> dict:
+        d = await self._call("/api/account", {})
+        vals = []
+        for k in ("account", "frozen_account", "total_account"):
+            v = d.get(k)
+            if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+                raise GatewayError("Gateway returned an unexpected balance", transient=True)
+            try:
+                vals.append(gw_dec(v))
+            except Exception:
+                raise GatewayError("Gateway returned an unexpected balance", transient=True)
+        account, frozen, total = vals
+        return {"balances": [{"currency": "INR", "balance": f"{total:.2f}", "availableBalance": f"{account:.2f}",
+                              "frozenBalance": f"{frozen:.2f}"}]}
+
+    async def create_payin(self, order_id, amount, currency, notify_url, return_url, customer=None):
+        # CollaPay insists on a payer name, mobile, email and IP, but there is no reason to hand our
+        # users' real details to the gateway: a per-order identity and a placeholder IP are sent.
+        who = _rw_identity(order_id)
+        d = await self._call("/api/order", {"out_trade_no": order_id, "notify_url": notify_url,
+                                            "amount": _rw_amount(amount), "ip": "0.0.0.0", "phone": who["phone"],
+                                            "name": who["name"], "email": who["email"]})
+        link = d.get("url")
+        return {"gateway_order_no": d.get("trade_no") or None, "gateway_status": "-1", "status": "INITIATED",
+                "pay_url": link if isinstance(link, str) and link.startswith(("http://", "https://")) else None,
+                "payee_upi": XfnnnGateway._vpa(d.get("upiLink")), "raw": d}
+
+    async def get_transaction_status(self, order_id):
+        d = await self._call("/api/order/status", {"out_trade_no": order_id})
+        if d.get("out_trade_no") and str(d["out_trade_no"]) != order_id:
+            raise GatewayError("Gateway returned a different order", transient=True)
+        return self._result("payin", d)
+
+    async def create_payout(self, payout_id, amount, currency, beneficiary, notify_url):
+        if gw_dec(amount) != gw_dec(amount).to_integral_value():
+            raise GatewayError("CollaPay payouts must be a whole-rupee amount (no paise)")
+        payload = {"out_trade_no": payout_id, "amount": _rw_amount(amount), "desc": f"Payout {payout_id}"[:200],
+                   "accountName": str(beneficiary.get("name") or "").strip(),
+                   "accountNumber": beneficiary.get("account_no") or "",
+                   "bankName": (beneficiary.get("bank_name") or "").strip() or "UPI"}
+        if beneficiary.get("method") == "UPI":
+            # bankName is still required; the @ in accountNumber is what selects the UPI channel
+            payload["bankName"] = "UPI"
+        else:
+            payload["ifsc"] = (beneficiary.get("ifsc") or "").strip().upper()
+        if beneficiary.get("mobile"):
+            payload["phone"] = beneficiary["mobile"]
+        if notify_url:
+            payload["notify_url"] = notify_url
+        d = await self._call("/api/payment", payload)
+        if not isinstance(d.get("sign"), str) or not hmac.compare_digest(self._sig(d), d["sign"].strip().lower()):
+            raise GatewayError("CollaPay payout response failed signature verification (check the Merchant secret)",
+                               transient=True)
+        return {"gateway_order_no": d.get("trade_no") or payout_id,
+                "gateway_status": str(d.get("trade_status")), "raw": d}
+
+    async def get_payout_status(self, payout_id):
+        d = await self._call("/api/payment/status", {"out_trade_no": payout_id})
+        if d.get("out_trade_no") and str(d["out_trade_no"]) != payout_id:
+            raise GatewayError("Gateway returned a different order", transient=True)
+        return self._result("payout", d)
+
+    def verify_webhook(self, method, path, headers, payload):
+        sign = payload.get("sign")
+        if not isinstance(sign, str) or not sign.strip():
+            return False, "missing_signature"
+        if str(payload.get("app_id")) != str(self.credentials["merchant_no"]):
+            return False, "merchant_mismatch"
+        return (True, "ok") if hmac.compare_digest(self._sig(payload), sign.strip().lower()) else (False, "bad_signature")
+
+    def webhook_nonce(self, headers, payload):
+        # identity of the order state: a retried callback for the same state dedupes, while a later
+        # transition (or a UTR attached by a backfill) carries a different value
+        return (f"{payload.get('out_trade_no')}:{payload.get('trade_status')}:"
+                f"{payload.get('utr') or payload.get('message') or ''}")
+
+    def process_webhook(self, payload):
+        order_id = str(payload.get("out_trade_no") or "")
+        # the callback is signed with the shared secret and only accepted from the listed callback
+        # IPs, while the query APIs are unsigned, so the callback itself is the trusted result
+        return self._result("payout" if order_id.startswith("PO") else "payin", payload)
+
+    @staticmethod
+    def map_status(kind, gateway_status):
+        table = CP_PAYIN_MAP if kind == "payin" else CP_PAYOUT_MAP
+        return table.get(str(gateway_status or "").strip())
+
+
 PROVIDERS = {"ylpay": YLPayGateway, "astropay": AstroPayGateway, "silkpay": SilkPayGateway, "inpay": InPayGateway,
              "tarax": TaraXGateway, "hellopay": HelloPayGateway, "rwpaypro": RWPayProGateway, "arunpay": ArunPayGateway,
-             "ylpayys": YLPayYSGateway, "xfnnn": XfnnnGateway, "amberpay": AmberPayGateway}
+             "ylpayys": YLPayYSGateway, "xfnnn": XfnnnGateway, "amberpay": AmberPayGateway, "collapay": CollaPayGateway}
 
 GATEWAY_SEED = [
     {"_id": "gateway_1", "slot": 1, "provider": "ylpay", "name": "YLpay", "user_label": "Ypay", "integrated": True,
@@ -1809,6 +1999,20 @@ GATEWAY_SEED.append(
               "POST JSON and must be answered with the plain text success. One API key for both modes: AmberPay "
               "switches the merchant between integration (test orders and test balance) and production. Payouts are "
               "BANK only: the payout API has no UPI ID field. The merchant console is https://in-console.amberpay.in/."})
+
+GATEWAY_SEED.append(
+    {"_id": "gateway_12", "slot": 12, "provider": "collapay", "name": "CollaPay", "user_label": "Cpay",
+     "integrated": True,
+     "docs_url": "https://api.collaPay.cc/help", "default_base_url": "https://api.collapay.cc",
+     "webhook_path": "/api/webhooks/gateway-12", "payin_methods": ["UPI"], "payout_methods": ["BANK", "UPI"],
+     "default_callback_ips": ["15.207.202.223"],
+     "notes": "Pay-In (UPI) and Payout (BANK account + IFSC, or UPI ID) via https://api.collapay.cc/api. Needs the "
+              "Merchant ID (app_id) and the Merchant secret (apiSecret); signing is lowercase MD5 over ASCII-sorted "
+              "k=v joined by & plus &key=<secret>. Amounts are in rupees; payouts must be whole rupees (no paise). "
+              "The server IP must be whitelisted by CollaPay and callbacks are accepted only from the listed callback "
+              "IPs. Callbacks are POST form-urlencoded and must be answered with the plain text success. Pay-in needs "
+              "payer name, phone, email and IP (a derived identity is sent). The merchant console is "
+              "https://admin.collaPay.cc/."})
 
 
 def gateway_amount_error(gw: dict, amount) -> str | None:
