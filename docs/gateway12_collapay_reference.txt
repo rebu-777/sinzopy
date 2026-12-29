@@ -1,0 +1,93 @@
+CollaPay — integration reference (India, translated from the vendor's ShowDoc at https://api.collaPay.cc/help)
+
+Domain:  https://api.collaPay.cc        (POST JSON to /api/...; Content-Type: application/json)
+Console: https://admin.collaPay.cc/
+Callback IP (CollaPay -> us): 15.207.202.223
+Merchant credentials: app_id (apiKey, <=32 chars) and apiSecret. The secret is used ONLY for the
+  local signature; it is never sent as a request parameter.
+Before going live: enable the collect/payout permissions in the console and whitelist OUR server IP.
+
+Signing (identical for requests and callbacks)
+  1. Take every parameter (request fields, or every callback form field). `sign` never participates.
+  2. Drop parameters whose value is null or the empty string, and drop objects/arrays.
+  3. Sort by parameter name, ASCII ascending, case-sensitive.
+  4. Join as key=value with "&" -> stringA
+  5. stringSign = stringA + "&key=" + apiSecret
+  6. sign = lowercase hex MD5(stringSign)   (32 chars)
+  Values are used exactly as sent/received — amounts and times are NOT re-formatted to numbers.
+  Docs sample 1 (POST /api/order):  amount=100&app_id=123456&email=abc@gmail.com&ip=125.16.121.203&
+    name=customer&notify_url=http://my_notify_url&out_trade_no=202001016447&phone=9876543210
+    + &key=abcdefg  ->  52560e82fa2c854cf8570a05df2d0bef
+  Docs sample 2 (POST /api/order/replenish): app_id=123456&out_trade_no=202001016447&utr=431223970603
+    + &key=abcdefg  ->  aee10deeb2b6474a09e8b239e43691f8
+
+Amounts: rupee strings. Pay-in "100" (up to 2 decimals). Payouts must be whole rupees ("100.00" ok,
+"100.10" rejected). Response codes: 200 ok; 400 see message (missing param, bad format, bad
+signature, merchant not found, pay-in order not found); 10400 order not found (payout query);
+1004 ip forbidden; 2001 insufficient balance; 2002 payin amount limit; 2003 no payin authority;
+3001 order repeat; 3003 payout amount limit; 3005 no payout authority; 3006 payout channel closed;
+500 system exception.
+
+Endpoints
+  POST /api/order              create a pay-in order (hosted link)
+  POST /api/order/status       pay-in order status
+  POST /api/order/utr/query    match a pay-in order by UTR          (not used by the adapter)
+  POST /api/order/replenish    replenish (补单) a pay-in order      (not used by the adapter)
+  POST /api/order/utr          write a UTR onto an order            (not used by the adapter)
+  POST /api/payment            create a payout
+  POST /api/payment/status     payout order status
+  POST /api/account            balance
+
+Create pay-in — request (app_id and sign on every request)
+  app_id       required   merchant apiKey
+  out_trade_no required   our unique order id (<=64)
+  notify_url   required   our callback URL (<=500)
+  amount       required   rupee string, >0, <=2 decimals
+  ip           required   payer IP   (adapter sends "0.0.0.0")
+  phone        required   payer mobile
+  name         required   payer name
+  email        required   payer email
+  Response data: {type:"url", url:"https://api.collaPay.cc/api/payin/link/IN...",
+                  upiLink:"upi://pay?pa=example@upi&am=100"}      (no trade_no on create)
+  On timeout confirm by query/callback; never resubmit (3001 = duplicate order).
+
+Pay-in query — POST /api/order/status
+  app_id, out_trade_no, sign
+  Response data: {trade_no, app_id, out_trade_no, trade_status (Number: 1 success, else -1),
+                  amount, real_amount, complete_time?, desc?, utr?}
+  Not found: {"code":400,"message":"订单不存在"}  (same code as a bad signature -> never "not found")
+
+Pay-in callback — platform POSTs application/x-www-form-urlencoded
+  trade_no, app_id, out_trade_no, trade_status (String "1" success, "-1" processing, "2" failed/refunded),
+  amount, real_amount, complete_time?, desc?, utr?, sign
+  Verify sign over the form fields; answer HTTP 200 with body exactly lowercase "success".
+  Idempotent by out_trade_no; the same order may be called back more than once.
+
+Create payout — POST /api/payment
+  app_id, out_trade_no, amount (whole rupees), notify_url?, desc? (<=200),
+  accountName required, accountNumber required (contains "@" -> UPI channel),
+  bankName required (if it is itself an IFSC and no ifsc is given it is used as the IFSC),
+  ifsc? (alias bankCode; default UPI0000000), phone? (alias mobile), email?, clientIp? (alias ip), sign
+  Response data: {trade_no "PO...", app_id, out_trade_no, trade_status, amount, real_amount "0.00",
+                  desc, complete_time "", sign} — data is signed with the same rule; desc and
+                  complete_time are empty and do not participate. New orders are usually -1.
+
+Payout query — POST /api/payment/status
+  app_id, out_trade_no, sign
+  Response data: {trade_no, app_id, out_trade_no, trade_status (1 success, -1 processing, 2 failed),
+                  amount, real_amount, complete_time?, message, desc?}
+  message = UTR on success, failure reason on failure, else "-". Not found: {"code":10400,"message":"订单不存在"}
+
+Payout callback — form-urlencoded
+  trade_no, app_id, out_trade_no, trade_status (String), amount, real_amount, complete_time?,
+  message (UTR on success / failure reason / "-"), desc, sign; answer "success".
+
+Balance — POST /api/account
+  app_id, sign -> data {account "1000.00" (available), frozen_account "200.00" (pending),
+                        total_account "1200.00"}
+
+Adapter notes (backend/gateways.py, slot 12, user_label "Cpay")
+  * Pay-in sends a derived payer identity (_rw_identity) and ip "0.0.0.0" instead of the user's real details.
+  * The create response has no trade_no; the platform order number is learnt from the first query/callback.
+  * Payout responses are signature-checked before being trusted.
+  * Payouts report the UTR in `message` (success, 12 digits) and the failure reason otherwise.
